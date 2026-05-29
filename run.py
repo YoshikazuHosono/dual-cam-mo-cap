@@ -62,14 +62,17 @@ def do_setup() -> None:
 
 
 def ensure_in_venv(argv: list[str]) -> None:
-    """.venv があり、かつ現在の実行Pythonがそれでなければ、入り直して再実行する。"""
+    """.venv があり、かつ現在の実行Pythonがそれでなければ、.venv のPythonで起動し直す。
+
+    os.exec* は Windows で不安定なため、子プロセスとして起動して待ち、その終了コードで終わる。
+    """
     if os.environ.get("DUALCAM_REEXEC") == "1":
         return  # 再実行ループ防止
     vpy = venv_python()
     if vpy.exists() and Path(sys.executable).resolve() != vpy.resolve():
         env = {**os.environ, "DUALCAM_REEXEC": "1"}
-        print(f"[i] .venv の Python で再実行します: {vpy}")
-        os.execve(str(vpy), [str(vpy), str(ROOT / "run.py"), *argv], env)
+        print(f"[i] .venv の Python で起動します: {vpy}")
+        sys.exit(subprocess.call([str(vpy), str(ROOT / "run.py"), *argv], env=env))
 
 
 def ensure_frontend_built() -> None:
