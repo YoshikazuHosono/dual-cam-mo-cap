@@ -15,9 +15,8 @@ frontend/dist/
 *.local
 
 # ---- Runtime / generated data ----
-# キャリブレーション結果・出力FBX・一時中間ファイルはコミットしない
-server/data/calibration.json
-server/data/*.npz
+# キャリブレーション結果・ログ・出力FBX・一時中間ファイルはコミットしない
+server/data/
 out/
 *.fbx
 *.blend

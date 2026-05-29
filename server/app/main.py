@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import logging
 from uuid import uuid4
 
 import cv2
@@ -25,8 +26,10 @@ from fastapi.staticfiles import StaticFiles
 from . import blender, config
 from .core import calibration as calib_mod
 from .core import skeleton, synthetic, triangulate
+from .logging_setup import get_logger
 from .models import (
     ExportFbxRequest,
+    FrontendLog,
     HealthResponse,
     Point3DFrame,
     ReconstructRequest,
@@ -34,6 +37,9 @@ from .models import (
 )
 
 __version__ = "0.1.0"
+
+log = get_logger("api")
+log_front = get_logger("frontend")
 
 app = FastAPI(title="DualCam MoCap", version=__version__)
 
@@ -73,7 +79,14 @@ def reconstruct(req: ReconstructRequest) -> ReconstructResponse:
     if not req.left or not req.right:
         raise HTTPException(status_code=400, detail="left/right のフレームが空です")
 
-    calib, _is_synth = _get_calibration()
+    calib, is_synth = _get_calibration()
+    log.info(
+        "reconstruct: left=%d right=%d fps=%.1f calib=%s",
+        len(req.left),
+        len(req.right),
+        req.fps,
+        "synthetic(未キャリブ)" if is_synth else "saved",
+    )
     left = [f.model_dump() for f in req.left]
     right = [f.model_dump() for f in req.right]
 
@@ -112,14 +125,26 @@ def export_fbx(req: ExportFbxRequest) -> FileResponse:
     )
 
     out_path = config.output_dir() / f"mocap_{uuid4().hex[:8]}.fbx"
+    log.info(
+        "export/fbx: frames=%d fps=%.1f scale=%s up=%s -> %s",
+        pts.shape[0],
+        fps,
+        req.options.scale,
+        req.options.up_axis,
+        out_path.name,
+    )
     try:
         blender.run_build_fbx(doc, out_path)
     except FileNotFoundError as exc:
         # Blender 未検出は利用者の環境問題なので 503 で明示
+        log.error("export/fbx: Blender 未検出 - %s", exc)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except RuntimeError as exc:
+        # Blender 実行失敗。stderr/stdout を含む詳細をサーバーログに残す
+        log.exception("export/fbx: Blender 実行に失敗")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+    log.info("export/fbx: 成功 %s (%d bytes)", out_path.name, out_path.stat().st_size)
     return FileResponse(
         out_path, media_type="application/octet-stream", filename="dualcam_mocap.fbx"
     )
@@ -161,12 +186,21 @@ async def calibrate(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     calib.save(config.calibration_path())
+    log.info("calibrate: 保存 rms=%.3fpx size=%s", calib.rms, calib.image_size)
     return {
         "status": "ok",
         "rms_px": calib.rms,
         "image_size": list(calib.image_size),
         "saved_to": str(config.calibration_path()),
     }
+
+
+@app.post("/log")
+def client_log(entry: FrontendLog) -> dict:
+    """フロントからのログを受けてサーバーのログファイルに集約する（[frontend] として記録）。"""
+    level = getattr(logging, entry.level.upper(), logging.INFO)
+    log_front.log(level, "%s | %s", entry.message, entry.context or {})
+    return {"ok": True}
 
 
 @app.get("/api/dummy-request", response_model=ReconstructRequest)

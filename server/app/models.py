@@ -69,3 +69,11 @@ class HealthResponse(BaseModel):
     blender_path: str | None
     has_calibration: bool
     version: str
+
+
+class FrontendLog(BaseModel):
+    """フロントエンドから送られるログ1件（/log）。サーバーのログファイルに集約する。"""
+
+    level: str = "info"  # info / warn / error
+    message: str
+    context: dict | None = None

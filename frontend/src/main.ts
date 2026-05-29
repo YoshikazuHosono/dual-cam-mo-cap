@@ -7,6 +7,7 @@ import { Editor } from "./editor";
 import { POSE_CONNECTIONS, PoseTracker, resultToLandmarks } from "./pose";
 import { PreviewSkeleton } from "./preview3d";
 import { Recorder } from "./recorder";
+import { installGlobalHandlers, logError, logInfo } from "./log";
 import type { Landmark } from "./types";
 import "./style.css";
 
@@ -45,8 +46,19 @@ class App {
   }
 
   async init(): Promise<void> {
+    installGlobalHandlers((m) => this.setStatus(m, true));
+    logInfo("App init 開始");
     this.setStatus("MediaPipe を初期化中…（初回はモデルDLで数秒）");
-    await Promise.all([this.leftTracker.init(), this.rightTracker.init()]);
+    try {
+      await Promise.all([this.leftTracker.init(), this.rightTracker.init()]);
+      logInfo("MediaPipe 初期化完了");
+    } catch (err) {
+      logError("MediaPipe 初期化に失敗（ネット接続・WebGLを確認）", {
+        message: (err as Error).message,
+      });
+      this.setStatus("MediaPipe の初期化に失敗しました。ネット接続を確認してください。", true);
+      throw err;
+    }
 
     // サーバー/Blender 状況の確認
     try {
@@ -73,6 +85,7 @@ class App {
 
   private async setupCameras(): Promise<void> {
     this.cameras = await listCameras();
+    logInfo("カメラ検出", { count: this.cameras.length });
     if (this.cameras.length === 0) {
       this.setStatus("カメラが見つかりません。接続と許可を確認してください。", true);
       return;
@@ -97,6 +110,7 @@ class App {
     try {
       await bindCamera(video, deviceId);
     } catch (err) {
+      logError("カメラのバインドに失敗", { deviceId, message: (err as Error).message });
       this.setStatus(`カメラのバインドに失敗: ${(err as Error).message}`, true);
     }
   }
@@ -106,6 +120,7 @@ class App {
     if (st === "idle") {
       this.recorder.startCountdown(3);
       this.recordBtn.textContent = "■ 停止";
+      logInfo("録画: カウントダウン開始");
     } else if (st === "countdown") {
       // カウントダウン中の停止＝キャンセル
       this.recorder.stop();
@@ -115,6 +130,7 @@ class App {
       const clip = this.recorder.stop();
       this.recordBtn.textContent = "● 録画";
       this.countdownEl.classList.add("hidden");
+      logInfo("録画: 停止", { left: clip.left.length, right: clip.right.length, fps: clip.fps });
       if (clip.left.length === 0) {
         this.setStatus("録画フレームがありません。", true);
         return;
@@ -228,5 +244,9 @@ class App {
 
 window.addEventListener("DOMContentLoaded", () => {
   const app = new App();
-  void app.init();
+  app.init().catch((err) => {
+    logError("init 失敗", { message: (err as Error).message, stack: (err as Error).stack });
+    const s = document.querySelector("#status");
+    if (s) s.textContent = `初期化エラー: ${(err as Error).message}`;
+  });
 });

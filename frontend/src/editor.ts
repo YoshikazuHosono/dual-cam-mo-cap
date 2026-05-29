@@ -2,6 +2,7 @@
 // スコープは「開始/終了フレームの2点指定」に限定。凝った編集は入れない。
 
 import { downloadBlob, exportFbx, reconstruct } from "./api";
+import { logError, logInfo } from "./log";
 import { POSE_CONNECTIONS } from "./pose";
 import type { RecordedClip, UpAxis } from "./types";
 
@@ -166,6 +167,7 @@ export class Editor {
     };
 
     this.exportBtn.disabled = true;
+    logInfo("export 開始", { start: s, end: e, frames: clip.left.length });
     try {
       this.status.textContent = "三角測量で3D復元中…";
       const recon = await reconstruct(clip);
@@ -179,8 +181,10 @@ export class Editor {
       const blob = await exportFbx(recon.fps, recon.frames, options);
       downloadBlob(blob, "dualcam_mocap.fbx");
       this.status.textContent = "完了！FBX をダウンロードしました。";
+      logInfo("export 完了", { frames: recon.frames.length, fps: recon.fps });
     } catch (err) {
       this.status.textContent = `エラー: ${(err as Error).message}`;
+      logError("export 失敗", { message: (err as Error).message });
     } finally {
       this.exportBtn.disabled = false;
     }
