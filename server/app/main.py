@@ -1,0 +1,181 @@
+"""FastAPI エントリ・ルーティング。
+
+エンドポイント:
+  GET  /health        … 動作確認（Blender検出状況・キャリブ有無）
+  POST /calibrate     … チェッカーボード画像ペアからステレオキャリブレーション
+  POST /reconstruct   … 2視点ランドマーク列 → 3D関節列
+  POST /export/fbx    … 3D関節列 → Blenderサブプロセスで FBX 生成しダウンロード
+  GET  /api/dummy-request … 実機なしで試すための合成リクエスト
+
+重要(ライセンス): このモジュールは `import bpy` をしない。FBX は app.blender 経由で
+外部 Blender をサブプロセス実行する（GPL分離）。
+"""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import cv2
+import numpy as np
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import blender, config
+from .core import calibration as calib_mod
+from .core import skeleton, synthetic, triangulate
+from .models import (
+    ExportFbxRequest,
+    HealthResponse,
+    Point3DFrame,
+    ReconstructRequest,
+    ReconstructResponse,
+)
+
+__version__ = "0.1.0"
+
+app = FastAPI(title="DualCam MoCap", version=__version__)
+
+# セルフホスト(localhost)前提。dev時の vite(:5173) ↔ api(:8000) を通すため緩めに許可。
+# 公開サーバーにはしない方針なので CORS は全許可で問題なし。
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _get_calibration() -> tuple[calib_mod.StereoCalibration, bool]:
+    """保存済みキャリブを読む。無ければ合成リグでフォールバック（土台を止めない）。
+
+    Returns: (calibration, is_synthetic)
+    """
+    path = config.calibration_path()
+    if path.exists():
+        return calib_mod.StereoCalibration.load(path), False
+    return calib_mod.make_synthetic_calibration(), True
+
+
+@app.get("/health", response_model=HealthResponse)
+def health() -> HealthResponse:
+    return HealthResponse(
+        status="ok",
+        blender_path=blender.find_blender(),
+        has_calibration=config.calibration_path().exists(),
+        version=__version__,
+    )
+
+
+@app.post("/reconstruct", response_model=ReconstructResponse)
+def reconstruct(req: ReconstructRequest) -> ReconstructResponse:
+    if not req.left or not req.right:
+        raise HTTPException(status_code=400, detail="left/right のフレームが空です")
+
+    calib, _is_synth = _get_calibration()
+    left = [f.model_dump() for f in req.left]
+    right = [f.model_dump() for f in req.right]
+
+    pts = triangulate.reconstruct_sequence(
+        left,
+        right,
+        calib.P1,
+        calib.P2,
+        calib.image_size,
+        smoothing_window=req.smoothing_window,
+        visibility_threshold=req.visibility_threshold,
+    )
+    fps = req.fps or 30.0
+    frames = [
+        Point3DFrame(t=i / fps, points=pts[i].tolist()) for i in range(pts.shape[0])
+    ]
+    return ReconstructResponse(
+        fps=fps, joints=skeleton.MEDIAPIPE_POSE_NAMES, frames=frames
+    )
+
+
+@app.post("/export/fbx")
+def export_fbx(req: ExportFbxRequest) -> FileResponse:
+    if not req.frames:
+        raise HTTPException(status_code=400, detail="frames が空です")
+
+    pts = np.array([f.points for f in req.frames], dtype=np.float64)  # (T, J, 3)
+    if pts.ndim != 3 or pts.shape[1] < 33:
+        raise HTTPException(
+            status_code=400, detail=f"各フレームは33点必要です（受信: {pts.shape}）"
+        )
+
+    fps = req.options.fps or req.fps or 30.0
+    doc = skeleton.build_fbx_document(
+        pts[:, :33], fps, scale=req.options.scale, up_axis=req.options.up_axis
+    )
+
+    out_path = config.output_dir() / f"mocap_{uuid4().hex[:8]}.fbx"
+    try:
+        blender.run_build_fbx(doc, out_path)
+    except FileNotFoundError as exc:
+        # Blender 未検出は利用者の環境問題なので 503 で明示
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return FileResponse(
+        out_path, media_type="application/octet-stream", filename="dualcam_mocap.fbx"
+    )
+
+
+@app.post("/calibrate")
+async def calibrate(
+    left: list[UploadFile] = File(...),
+    right: list[UploadFile] = File(...),
+    pattern_cols: int = Form(9),
+    pattern_rows: int = Form(6),
+    square_mm: float = Form(25.0),
+) -> dict:
+    """チェッカーボード画像ペア群からステレオキャリブレーションを行い保存する。
+
+    左右は同じ枚数・同じ撮影タイミングのペアで送ること（詳細は docs/CALIBRATION.md）。
+    """
+    if len(left) != len(right):
+        raise HTTPException(status_code=400, detail="left/right の画像枚数が一致しません")
+
+    async def _decode(files: list[UploadFile]) -> list[np.ndarray]:
+        imgs: list[np.ndarray] = []
+        for f in files:
+            buf = np.frombuffer(await f.read(), dtype=np.uint8)
+            img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+            if img is None:
+                raise HTTPException(status_code=400, detail=f"画像をデコードできません: {f.filename}")
+            imgs.append(img)
+        return imgs
+
+    left_imgs = await _decode(left)
+    right_imgs = await _decode(right)
+
+    try:
+        calib = calib_mod.stereo_calibrate(
+            left_imgs, right_imgs, (pattern_cols, pattern_rows), square_mm
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    calib.save(config.calibration_path())
+    return {
+        "status": "ok",
+        "rms_px": calib.rms,
+        "image_size": list(calib.image_size),
+        "saved_to": str(config.calibration_path()),
+    }
+
+
+@app.get("/api/dummy-request", response_model=ReconstructRequest)
+def dummy_request(num_frames: int = 90, fps: float = 30.0) -> ReconstructRequest:
+    """実機カメラ無しでパイプラインを試すための合成 /reconstruct リクエストを返す。"""
+    return ReconstructRequest(**synthetic.make_dummy_reconstruct_request(num_frames, fps))
+
+
+# ---- 静的フロントエンド配信（ビルド済みがあれば）。API ルートの後にマウントすること ----
+_dist = config.frontend_dist()
+if _dist.exists():
+    app.mount("/", StaticFiles(directory=str(_dist), html=True), name="frontend")

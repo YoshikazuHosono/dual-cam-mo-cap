@@ -1,0 +1,15 @@
+# DualCam MoCap — サーバー依存
+# ライセンス: FastAPI=MIT, uvicorn=BSD, OpenCV=Apache2.0(opencv-python wheel), NumPy=BSD, SciPy=BSD, pydantic=MIT
+# NOTE: bpy(GPL) はここに入れない。FBX出力は外部 Blender をサブプロセスで叩く。
+
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9      # /calibrate のマルチパート画像アップロード用
+opencv-python>=4.9           # キャリブレーション・三角測量
+numpy>=1.26
+scipy>=1.11                  # 行列演算・フィルタ（One Euro 等は今後）
+pydantic>=2.6
+
+# 開発用
+pytest>=8.0
+httpx>=0.27          # FastAPI TestClient 用（E2Eテスト）

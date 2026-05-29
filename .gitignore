@@ -1,0 +1,33 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ---- Node / Vite ----
+node_modules/
+frontend/dist/
+*.local
+
+# ---- Runtime / generated data ----
+# キャリブレーション結果・出力FBX・一時中間ファイルはコミットしない
+server/data/calibration.json
+server/data/*.npz
+out/
+*.fbx
+*.blend
+*.blend1
+
+# 合成データの生成物（テストで再生成できる）
+tests/_generated/
+
+# ---- OS / editor ----
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,232 @@
+// UI配線・全体フロー（撮影↔編集の画面遷移）。
+// 手順2(カメラ2台)→4(リアルタイム3Dプレビュー)→5(3秒カウントダウン録画)→6(編集へ遷移)。
+
+import { getHealth } from "./api";
+import { bindCamera, listCameras, populateCameraSelect, type CameraDevice } from "./camera";
+import { Editor } from "./editor";
+import { POSE_CONNECTIONS, PoseTracker, resultToLandmarks } from "./pose";
+import { PreviewSkeleton } from "./preview3d";
+import { Recorder } from "./recorder";
+import type { Landmark } from "./types";
+import "./style.css";
+
+type Mode = "capture" | "editor";
+
+const $ = <T extends HTMLElement>(sel: string): T => {
+  const el = document.querySelector<T>(sel);
+  if (!el) throw new Error(`要素が見つかりません: ${sel}`);
+  return el;
+};
+
+class App {
+  private mode: Mode = "capture";
+  private leftVideo = $<HTMLVideoElement>("#video-left");
+  private rightVideo = $<HTMLVideoElement>("#video-right");
+  private leftOverlay = $<HTMLCanvasElement>("#overlay-left");
+  private rightOverlay = $<HTMLCanvasElement>("#overlay-right");
+  private leftSelect = $<HTMLSelectElement>("#select-left");
+  private rightSelect = $<HTMLSelectElement>("#select-right");
+  private recordBtn = $<HTMLButtonElement>("#record-btn");
+  private countdownEl = $<HTMLElement>("#countdown");
+  private statusEl = $<HTMLElement>("#status");
+  private captureSection = $<HTMLElement>("#capture");
+  private editorSection = $<HTMLElement>("#editor");
+
+  private leftTracker = new PoseTracker();
+  private rightTracker = new PoseTracker();
+  private preview: PreviewSkeleton;
+  private recorder = new Recorder(30);
+  private editor: Editor;
+  private cameras: CameraDevice[] = [];
+
+  constructor() {
+    this.preview = new PreviewSkeleton($<HTMLCanvasElement>("#preview3d"));
+    this.editor = new Editor(this.editorSection, { onBack: () => this.showCapture() });
+  }
+
+  async init(): Promise<void> {
+    this.setStatus("MediaPipe を初期化中…（初回はモデルDLで数秒）");
+    await Promise.all([this.leftTracker.init(), this.rightTracker.init()]);
+
+    // サーバー/Blender 状況の確認
+    try {
+      const h = await getHealth();
+      if (!h.blender_path) {
+        this.setStatus("注意: サーバーが Blender を検出できていません。FBX出力には Blender が必要です。", true);
+      }
+    } catch {
+      this.setStatus("注意: サーバーに接続できません。`reconstruct`/`export` は使えません。", true);
+    }
+
+    await this.setupCameras();
+
+    this.recordBtn.addEventListener("click", () => this.onRecordClick());
+    this.leftSelect.addEventListener("change", () =>
+      this.rebind(this.leftVideo, this.leftSelect.value),
+    );
+    this.rightSelect.addEventListener("change", () =>
+      this.rebind(this.rightVideo, this.rightSelect.value),
+    );
+
+    requestAnimationFrame((t) => this.loop(t));
+  }
+
+  private async setupCameras(): Promise<void> {
+    this.cameras = await listCameras();
+    if (this.cameras.length === 0) {
+      this.setStatus("カメラが見つかりません。接続と許可を確認してください。", true);
+      return;
+    }
+    populateCameraSelect(this.leftSelect, this.cameras, 0);
+    populateCameraSelect(this.rightSelect, this.cameras, this.cameras.length > 1 ? 1 : 0);
+
+    await this.rebind(this.leftVideo, this.leftSelect.value);
+    if (this.cameras.length > 1) {
+      await this.rebind(this.rightVideo, this.rightSelect.value);
+      this.setStatus("カメラ2台を接続しました。録画ボタンで3秒カウントダウン後に記録します。");
+    } else {
+      this.setStatus(
+        "カメラが1台のみです。プレビューは動きますが、3D復元には2台必要です（精度のため2台推奨）。",
+        true,
+      );
+    }
+  }
+
+  private async rebind(video: HTMLVideoElement, deviceId: string): Promise<void> {
+    if (!deviceId) return;
+    try {
+      await bindCamera(video, deviceId);
+    } catch (err) {
+      this.setStatus(`カメラのバインドに失敗: ${(err as Error).message}`, true);
+    }
+  }
+
+  private onRecordClick(): void {
+    const st = this.recorder.getState();
+    if (st === "idle") {
+      this.recorder.startCountdown(3);
+      this.recordBtn.textContent = "■ 停止";
+    } else if (st === "countdown") {
+      // カウントダウン中の停止＝キャンセル
+      this.recorder.stop();
+      this.recordBtn.textContent = "● 録画";
+      this.countdownEl.classList.add("hidden");
+    } else {
+      const clip = this.recorder.stop();
+      this.recordBtn.textContent = "● 録画";
+      this.countdownEl.classList.add("hidden");
+      if (clip.left.length === 0) {
+        this.setStatus("録画フレームがありません。", true);
+        return;
+      }
+      this.showEditor();
+      this.editor.show(clip);
+    }
+  }
+
+  private loop(t: number): void {
+    if (this.mode === "capture") {
+      const leftLm = this.detectAndDraw(this.leftTracker, this.leftVideo, this.leftOverlay, t, true);
+      const rightLm = this.detectAndDraw(
+        this.rightTracker,
+        this.rightVideo,
+        this.rightOverlay,
+        t,
+        false,
+      );
+
+      // カウントダウン/録画の進行
+      const count = this.recorder.tick(t, leftLm, rightLm);
+      if (count !== null) {
+        this.countdownEl.textContent = String(count);
+        this.countdownEl.classList.remove("hidden");
+      } else if (this.recorder.getState() !== "countdown") {
+        this.countdownEl.classList.add("hidden");
+      }
+      if (this.recorder.getState() === "recording") {
+        this.setStatus(`● 録画中… ${this.recorder.frameCount()} フレーム`);
+      }
+
+      this.preview.render();
+    }
+    requestAnimationFrame((tt) => this.loop(tt));
+  }
+
+  /**
+   * 1台分の検出＋オーバーレイ描画。左カメラの worldLandmarks で3Dプレビューも更新する。
+   * 戻り値は正規化ランドマーク（録画バッファ用）。
+   */
+  private detectAndDraw(
+    tracker: PoseTracker,
+    video: HTMLVideoElement,
+    overlay: HTMLCanvasElement,
+    t: number,
+    isLeft: boolean,
+  ): Landmark[] {
+    const result = tracker.detect(video, t);
+    const lm = resultToLandmarks(result);
+    this.drawOverlay(overlay, lm);
+
+    if (isLeft && result && result.worldLandmarks.length > 0) {
+      const world: Landmark[] = result.worldLandmarks[0].map((l) => ({
+        x: l.x,
+        y: l.y,
+        z: l.z,
+        visibility: l.visibility ?? 1,
+      }));
+      this.preview.update(world);
+    }
+    return lm;
+  }
+
+  private drawOverlay(canvas: HTMLCanvasElement, lm: Landmark[]): void {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    if (lm.length === 0) return;
+
+    ctx.strokeStyle = "#ff7043";
+    ctx.lineWidth = 2;
+    for (const c of POSE_CONNECTIONS) {
+      const a = lm[c.start];
+      const b = lm[c.end];
+      if (!a || !b) continue;
+      ctx.beginPath();
+      ctx.moveTo(a.x * w, a.y * h);
+      ctx.lineTo(b.x * w, b.y * h);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#4fc3f7";
+    for (const p of lm) {
+      if ((p.visibility ?? 1) < 0.3) continue;
+      ctx.beginPath();
+      ctx.arc(p.x * w, p.y * h, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private showEditor(): void {
+    this.mode = "editor";
+    this.captureSection.classList.add("hidden");
+    this.editorSection.classList.remove("hidden");
+  }
+
+  private showCapture(): void {
+    this.mode = "capture";
+    this.editorSection.classList.add("hidden");
+    this.captureSection.classList.remove("hidden");
+    this.setStatus("撮影画面に戻りました。");
+  }
+
+  private setStatus(msg: string, warn = false): void {
+    this.statusEl.textContent = msg;
+    this.statusEl.classList.toggle("warn", warn);
+  }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  const app = new App();
+  void app.init();
+});

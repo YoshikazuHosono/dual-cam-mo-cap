@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DualCam MoCap</title>
+  </head>
+  <body>
+    <header>
+      <h1>DualCam MoCap</h1>
+      <span class="tag">2台のカメラ → 全身モーションキャプチャ → FBX</span>
+    </header>
+
+    <main>
+      <!-- 撮影画面 -->
+      <section id="capture">
+        <div class="cams">
+          <div class="cam">
+            <div class="video-wrap">
+              <video id="video-left" playsinline muted></video>
+              <canvas id="overlay-left" width="320" height="240"></canvas>
+            </div>
+            <select id="select-left" title="左カメラ"></select>
+          </div>
+          <div class="cam">
+            <div class="video-wrap">
+              <video id="video-right" playsinline muted></video>
+              <canvas id="overlay-right" width="320" height="240"></canvas>
+            </div>
+            <select id="select-right" title="右カメラ"></select>
+          </div>
+        </div>
+
+        <div class="preview">
+          <h2>リアルタイム3Dプレビュー</h2>
+          <canvas id="preview3d"></canvas>
+          <p class="hint">ドラッグで回転 / ホイールでズーム</p>
+        </div>
+
+        <div class="controls">
+          <button id="record-btn">● 録画</button>
+          <p id="status"></p>
+        </div>
+
+        <div id="countdown" class="hidden"></div>
+      </section>
+
+      <!-- 編集画面（Editor が中身を生成） -->
+      <section id="editor" class="hidden"></section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
