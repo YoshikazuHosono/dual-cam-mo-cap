@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import blender, config
 from .core import calibration as calib_mod
-from .core import skeleton, synthetic, triangulate
+from .core import humanoid, skeleton, synthetic, triangulate
 from .logging_setup import get_logger
 from .models import (
     ExportFbxRequest,
@@ -120,9 +120,9 @@ def export_fbx(req: ExportFbxRequest) -> FileResponse:
         )
 
     fps = req.options.fps or req.fps or 30.0
-    doc = skeleton.build_fbx_document(
-        pts[:, :33], fps, scale=req.options.scale, up_axis=req.options.up_axis
-    )
+    # Unity Humanoid 向け: T-poseバインド＋FK回転で書き出す（標準リターゲット対応）
+    doc = humanoid.build_tpose_fbx_document(pts[:, :33], fps, scale=req.options.scale)
+    doc["up_axis"] = req.options.up_axis
 
     out_path = config.output_dir() / f"mocap_{uuid4().hex[:8]}.fbx"
     log.info(
