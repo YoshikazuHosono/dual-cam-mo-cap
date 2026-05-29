@@ -66,10 +66,20 @@ def _get_calibration() -> tuple[calib_mod.StereoCalibration, bool]:
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
+    path = config.calibration_path()
+    has_calib = path.exists()
+    rms: float | None = None
+    if has_calib:
+        try:
+            rms = calib_mod.StereoCalibration.load(path).rms
+        except (OSError, ValueError, KeyError):
+            # 壊れた/古い形式のキャリブファイルでも /health は落とさない
+            rms = None
     return HealthResponse(
         status="ok",
         blender_path=blender.find_blender(),
-        has_calibration=config.calibration_path().exists(),
+        has_calibration=has_calib,
+        calibration_rms=rms,
         version=__version__,
     )
 

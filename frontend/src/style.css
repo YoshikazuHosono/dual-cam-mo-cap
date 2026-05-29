@@ -87,7 +87,8 @@ main {
 }
 #preview3d {
   width: 100%;
-  height: 360px;
+  /* プレビューは主役なので大きく。画面高に追従しつつ上下限でクランプ。 */
+  height: clamp(420px, 60vh, 720px);
   background: #14161c;
   border-radius: 8px;
   touch-action: none;
@@ -98,6 +99,17 @@ main {
   display: flex;
   align-items: center;
   gap: 16px;
+  flex-wrap: wrap; /* 幅が足りなければ折り返す（ボタン文字が縦に潰れるのを防ぐ） */
+}
+/* コントロール内のボタンは縮ませない・ラベルを折り返さない */
+.controls button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+/* ステータス文は残り幅を使い、必要なら次行へ回り込む */
+.controls #status {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 button {
   background: var(--accent);
@@ -127,6 +139,29 @@ button:disabled {
   color: var(--warn);
 }
 
+/* キャリブ状態バッジ（撮影画面） */
+.calib-badge {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  color: #9aa3b2;
+  background: #20242d;
+  border: 1px solid #2c313b;
+}
+.calib-badge.ok {
+  color: #06121a;
+  background: #66bb6a;
+  border-color: #66bb6a;
+}
+.calib-badge.warn {
+  color: #1a1206;
+  background: var(--warn);
+  border-color: var(--warn);
+}
+
 /* カウントダウン（手順5・大きく出す） */
 #countdown {
   position: fixed;
@@ -134,12 +169,21 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
+  text-align: center;
   font-size: 28vh;
   font-weight: 900;
   color: #fff;
   text-shadow: 0 0 40px rgba(0, 0, 0, 0.8);
   background: rgba(0, 0, 0, 0.35);
   pointer-events: none;
+}
+/* キャリブの案内文（カメラ前の実施者向け）。数字より小さめ＆折り返し可。 */
+#countdown.guide {
+  font-size: 9vh;
+  font-weight: 800;
+  line-height: 1.25;
+  padding: 0 5vw;
+  background: rgba(0, 0, 0, 0.55);
 }
 
 /* 編集画面 */
@@ -151,11 +195,16 @@ button:disabled {
   font-size: 13px;
 }
 .trim-preview {
-  width: 320px;
-  height: 240px;
+  /* ライブプレビューと同等の大きさに。高さ基準＋4:3で幅を追従させる。 */
+  height: clamp(360px, 56vh, 600px);
+  aspect-ratio: 4 / 3;
+  max-width: 100%;
   background: #14161c;
   border-radius: 8px;
   display: block;
+}
+.play-row {
+  margin: 10px 0;
 }
 .trim-row {
   display: flex;
@@ -197,6 +246,21 @@ button:disabled {
 .btn-back {
   background: #455a64;
   color: #fff;
+}
+/* 小さめのインラインボタン（再生など） */
+.btn-mini {
+  flex: 0 0 auto;
+  padding: 6px 14px;
+  font-size: 14px;
+}
+.btn-play {
+  background: #66bb6a;
+  color: #06121a;
+}
+/* キャリブの自動撮影トグル（ONで色を変える） */
+.cb-auto.on {
+  background: #66bb6a;
+  color: #06121a;
 }
 .export-status {
   color: var(--accent);

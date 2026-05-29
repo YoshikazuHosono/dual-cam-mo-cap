@@ -5,6 +5,7 @@ import { downloadBlob, exportFbx, reconstruct } from "./api";
 import { logError, logInfo } from "./log";
 import { POSE_CONNECTIONS } from "./pose";
 import type { RecordedClip, UpAxis } from "./types";
+import { APP_VERSION } from "./version";
 
 export interface EditorCallbacks {
   onBack: () => void;
@@ -22,6 +23,12 @@ export class Editor {
   private scaleInput!: HTMLInputElement;
   private axisSelect!: HTMLSelectElement;
   private exportBtn!: HTMLButtonElement;
+  private filenameInput!: HTMLInputElement;
+  private playBtn!: HTMLButtonElement;
+
+  // 再生（手順7プレビュー）: 選択範囲を fps に沿って自動スクラブする。
+  private playing = false;
+  private playRaf = 0;
 
   constructor(container: HTMLElement, private cb: EditorCallbacks) {
     this.root = container;
@@ -32,7 +39,10 @@ export class Editor {
     this.root.innerHTML = `
       <h2>編集 — トリミング</h2>
       <p class="hint">先頭と終端をスライダーで選ぶだけ。中央のプレビューで位置を確認できます。</p>
-      <canvas class="trim-preview" width="320" height="240"></canvas>
+      <canvas class="trim-preview" width="960" height="720"></canvas>
+      <div class="play-row">
+        <button class="btn-play btn-mini">▶ 再生</button>
+      </div>
       <div class="trim-row">
         <label>プレビュー位置</label>
         <input type="range" class="scrub" min="0" max="0" value="0" />
@@ -55,6 +65,10 @@ export class Editor {
           </select>
         </label>
       </div>
+      <div class="trim-row">
+        <label>ファイル名</label>
+        <input type="text" class="opt-filename" placeholder="(自動生成)" />
+      </div>
       <div class="btn-row">
         <button class="btn-back">やり直す</button>
         <button class="btn-export">FBX を書き出す</button>
@@ -71,15 +85,32 @@ export class Editor {
     this.scaleInput = this.root.querySelector(".opt-scale")!;
     this.axisSelect = this.root.querySelector(".opt-axis")!;
     this.exportBtn = this.root.querySelector(".btn-export")!;
+    this.filenameInput = this.root.querySelector(".opt-filename")!;
+    this.playBtn = this.root.querySelector(".btn-play")!;
 
-    this.scrub.addEventListener("input", () => this.draw());
-    this.startInput.addEventListener("input", () => this.onTrimChange("start"));
-    this.endInput.addEventListener("input", () => this.onTrimChange("end"));
-    this.root.querySelector(".btn-back")!.addEventListener("click", () => this.cb.onBack());
+    // 手動でスクラブ/トリミングを動かしたら再生は止める（ユーザー操作優先）。
+    this.scrub.addEventListener("input", () => {
+      this.stopPlay();
+      this.draw();
+    });
+    this.startInput.addEventListener("input", () => {
+      this.stopPlay();
+      this.onTrimChange("start");
+    });
+    this.endInput.addEventListener("input", () => {
+      this.stopPlay();
+      this.onTrimChange("end");
+    });
+    this.playBtn.addEventListener("click", () => this.togglePlay());
+    this.root.querySelector(".btn-back")!.addEventListener("click", () => {
+      this.stopPlay();
+      this.cb.onBack();
+    });
     this.exportBtn.addEventListener("click", () => void this.doExport());
   }
 
   show(clip: RecordedClip): void {
+    this.stopPlay();
     this.clip = clip;
     const last = Math.max(0, clip.left.length - 1);
     for (const el of [this.scrub, this.startInput, this.endInput]) {
@@ -90,8 +121,76 @@ export class Editor {
     this.endInput.value = String(last);
     this.scrub.value = "0";
     this.status.textContent = "";
+    // ファイル名は空欄なら自動生成。期待値をプレースホルダで提示する。
+    this.filenameInput.value = "";
+    this.filenameInput.placeholder = this.defaultFilename();
     this.updateInfo();
     this.draw();
+  }
+
+  /** 選択範囲(start..end)を fps に沿って自動スクラブして再生する。 */
+  private togglePlay(): void {
+    if (this.playing) this.stopPlay();
+    else this.startPlay();
+  }
+
+  private startPlay(): void {
+    if (!this.clip) return;
+    const s = Number(this.startInput.value);
+    const e = Number(this.endInput.value);
+    if (e <= s) return; // 1枚だけなら再生する意味がない
+    this.playing = true;
+    this.playBtn.textContent = "⏸ 停止";
+
+    const fps = this.clip.fps || 30;
+    // 範囲外にいたら先頭から。fractional に持って fps の速度で進める。
+    let pos = Number(this.scrub.value);
+    if (pos < s || pos >= e) pos = s;
+    let last = performance.now();
+
+    const step = (now: number): void => {
+      if (!this.playing) return;
+      pos += ((now - last) / 1000) * fps;
+      last = now;
+      if (pos >= e) {
+        this.scrub.value = String(e);
+        this.draw();
+        this.stopPlay();
+        return;
+      }
+      this.scrub.value = String(Math.floor(pos));
+      this.draw();
+      this.playRaf = requestAnimationFrame(step);
+    };
+    this.playRaf = requestAnimationFrame(step);
+  }
+
+  private stopPlay(): void {
+    this.playing = false;
+    if (this.playRaf) cancelAnimationFrame(this.playRaf);
+    this.playRaf = 0;
+    this.playBtn.textContent = "▶ 再生";
+  }
+
+  private pad2(n: number): string {
+    return String(n).padStart(2, "0");
+  }
+
+  /** 出力FBXの既定ファイル名: dualcam_mocap_v<version>_<YYYYMMDD-HHMM>.fbx */
+  private defaultFilename(): string {
+    const d = new Date();
+    const ts =
+      `${d.getFullYear()}${this.pad2(d.getMonth() + 1)}${this.pad2(d.getDate())}` +
+      `-${this.pad2(d.getHours())}${this.pad2(d.getMinutes())}`;
+    return `dualcam_mocap_v${APP_VERSION}_${ts}.fbx`;
+  }
+
+  /** 入力欄が空なら自動生成名、入力があればそれを採用（不正文字除去＋.fbx補完）。 */
+  private resolveFilename(): string {
+    const raw = this.filenameInput.value.trim();
+    if (!raw) return this.defaultFilename();
+    const safe = raw.replace(/[\\/:*?"<>|]/g, "_");
+    return safe.toLowerCase().endsWith(".fbx") ? safe : `${safe}.fbx`;
   }
 
   private onTrimChange(which: "start" | "end"): void {
@@ -158,6 +257,7 @@ export class Editor {
 
   private async doExport(): Promise<void> {
     if (!this.clip) return;
+    this.stopPlay();
     const s = Number(this.startInput.value);
     const e = Number(this.endInput.value);
     const clip: RecordedClip = {
@@ -179,9 +279,10 @@ export class Editor {
         fps: recon.fps,
       };
       const blob = await exportFbx(recon.fps, recon.frames, options);
-      downloadBlob(blob, "dualcam_mocap.fbx");
-      this.status.textContent = "完了！FBX をダウンロードしました。";
-      logInfo("export 完了", { frames: recon.frames.length, fps: recon.fps });
+      const filename = this.resolveFilename();
+      downloadBlob(blob, filename);
+      this.status.textContent = `完了！ ${filename} をダウンロードしました。`;
+      logInfo("export 完了", { frames: recon.frames.length, fps: recon.fps, filename });
     } catch (err) {
       this.status.textContent = `エラー: ${(err as Error).message}`;
       logError("export 失敗", { message: (err as Error).message });

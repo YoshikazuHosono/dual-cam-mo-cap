@@ -68,6 +68,7 @@ class HealthResponse(BaseModel):
     status: str
     blender_path: str | None
     has_calibration: bool
+    calibration_rms: float | None = None  # キャリブ済みなら再投影誤差(px)。UIで「キャリブ済み」表示に使う
     version: str
 
 

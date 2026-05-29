@@ -39,28 +39,35 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
   - 胴体合成方向（`skeleton.synthesize_joints` の hips/spine/chest/neck 合成）
   - 座標変換（`skeleton.camera_to_blender_world`）やカメラのトーイン角の扱い
   - 関連: `server/app/core/skeleton.py`, `humanoid.py`, `calibration.py`
+- [ ] **ゆっくり1回転（360°ヨー回転）のモーションが破綻する**（ユーザー報告）。直立など正面系は
+      Unity取り込みまでOK確認済みだが、被写体が背を向ける局面で出力が崩れる。**要調査**:
+  - 2台とも正面寄り配置だと**背面が三角測量の死角**になり、奥行きが不定になる。
+  - 背面時に MediaPipe の左右ランドマークが入れ替わる/visibility低下 → 関節が飛ぶ。
+  - 回転で関節方向ベクトルが反転し、`humanoid.py` のFK回転がジンバル的に破綻する可能性。
+  - 関連: `skeleton.synthesize_joints` / `humanoid.py`（FK回転）/ `triangulate.py`（visibility補間）。
 - [ ] ジッタ除去を One Euro Filter 化（現状は移動平均のみ）。`triangulate.py` / `humanoid.py`
 - [ ] 床推定・接地・ルートモーション安定化。
 
-### B. キャリブレーションUX（ソロ実施を可能に）※ユーザー要望
-- [ ] **リアルタイム検出表示**: 撮影ボタン待ちでなく、毎フレーム（throttle ~2-3fps）で
-      `/calibrate/detect` を叩き、**緑の点をライブ表示**。両カメラで検出が揃ったら自動進行。
-      - 実装: `frontend/src/calibration.ts` に検出ループ追加（`/calibrate/detect` 既存）。
-- [ ] **自動撮影フロー**: 両カメラ緑が揃ったら **3秒カウントダウン→自動撮影→5秒クールタイム**。
-- [ ] **カメラ前のユーザー向け大きな文字案内**: 実施者はカメラ前でPC画面が見えない。
-      録画カウントダウンのように、**画面いっぱいの大きな文字**で「構えて」「3,2,1」「撮影」等を出す。
-      - 実装: `main.ts` の `#countdown` オーバーレイ流用、`calibration.ts` から駆動、`style.css`。
+### B. キャリブレーションUX（ソロ実施を可能に）※ユーザー要望 — ✅ 実装済（2026-05-30）
+- [x] **リアルタイム検出表示**: キャリブ画面に入ると ~2.5fps（400ms throttle）で
+      `/calibrate/detect` を叩き続け、**緑/赤の点をライブ表示**。`calibration.ts` の `tick`/`runDetect`。
+- [x] **自動撮影フロー**: 「自動撮影」トグルON中は **両カメラ緑→3秒カウントダウン→自動撮影→5秒クールタイム**
+      を繰り返す。`calibration.ts` の `driveAuto`（search/countdown/cooldown ステートマシン）。
+      **目標 `TARGET_PAIRS=20` で自動停止**し「✅ 集まった→実行して」を表示（上限ではなく止め時の合図）。
+      デカ文字に進捗 `N/20枚` を常時表示。`MIN_PAIRS=8` で実行可、サーバー側の絶対最低は3組。
+- [x] **カメラ前のユーザー向け大きな文字案内**: 録画と同じ `#countdown` オーバーレイを流用し、
+      「映してね」「3,2,1」「📸 N枚目OK」を**画面いっぱいの大きな文字**で表示。`#countdown.guide`（style.css）。
+      - 補足: 動作は `npx tsc` / `npx vite build` で検証。**実機UIでのソロ撮影体験はユーザー確認待ち**。
 
-### C. プレビューUX ※ユーザー要望
-- [ ] **再生ボタン**: プレビュー画面に録画/プレビューの再生ボタンを追加。
-- [ ] **プレビューウィンドウを大きく**（現状小さい）。`#preview3d` の高さ拡大・レイアウト調整。
-      - 実装: `frontend/index.html`, `style.css`, `preview3d.ts`, `main.ts`。
+### C. プレビューUX ※ユーザー要望 — ✅ 実装済（2026-05-30）
+- [x] **再生ボタン**: ユーザー判断で**編集画面**に配置。トリミング選択範囲を fps に沿って
+      ▶/⏸ で自動スクラブ再生。`editor.ts` の `startPlay`/`stopPlay`、`.btn-play`（style.css）。
+- [x] **プレビューウィンドウを大きく**: `#preview3d` を `height: clamp(420px,60vh,720px)` に拡大（style.css）。
 
-### D. 出力ファイルUX ※ユーザー要望
-- [ ] DLファイル名に **DualCamMoCapのバージョン＋タイムスタンプ** を含める
-      （例: `dualcam_mocap_v0.1.0_20260530-2230.fbx`）。
-- [ ] ファイル名は**デフォルトはこのまま**＋**テキスト入力欄**で指定可能に。
-      - 実装: `frontend/src/editor.ts`（`downloadBlob` のファイル名生成）、バージョン定数の参照元を用意。
+### D. 出力ファイルUX ※ユーザー要望 — ✅ 実装済（2026-05-30）
+- [x] DLファイル名に **バージョン＋タイムスタンプ**: 既定 `dualcam_mocap_v<ver>_YYYYMMDD-HHMM.fbx`。
+      バージョンは **package.json を単一ソース**に `vite.config.ts` が `__APP_VERSION__` を注入→`src/version.ts`。
+- [x] ファイル名は**デフォルトのまま**＋**テキスト入力欄**で上書き可（`.fbx`補完・不正文字除去）。`editor.ts`。
 
 ### E. リターゲット対応の拡大
 - [ ] Unity Humanoid: **済**。
@@ -88,6 +95,8 @@ python run.py           # 起動 → http://localhost:8000
 - ライセンス制約: 本体MIT、`import bpy` は `scripts/build_fbx.py` のみ（サブプロセス／GPL隔離）
 
 ### 優先度の目安（次にやるなら）
-1. **B（キャリブUX）**: ソロ実施が困難だと使ってもらえない。体験の要。
-2. **C・D（プレビュー/出力UX）**: 小改修で効果大。
-3. **A（前傾の調査）**: 品質。原因切り分けから。
+1. **A（前傾の調査）**: B・C・D 完了済み。残る品質課題の本命。原因切り分け（キャリブ精度／胴体合成／座標変換）から。
+2. **A（ジッタ除去 One Euro Filter）**: 移動平均からの置換で見栄え向上。
+3. **E（head ボーン追従）/ F（オフライン配信）**: 後フェーズ。
+
+> B・C・D は 2026-05-30 に実装。tsc/viteビルドで検証済み。**キャリブのソロ撮影体験だけ実機UI確認待ち**。

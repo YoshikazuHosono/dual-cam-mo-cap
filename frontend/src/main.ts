@@ -36,6 +36,7 @@ class App {
   private calibBtn = $<HTMLButtonElement>("#calib-btn");
   private calibPanel = $<HTMLElement>("#calib-panel");
   private previewBlock = $<HTMLElement>("#preview-block");
+  private calibStatusEl = $<HTMLElement>("#calib-status");
 
   private leftTracker = new PoseTracker();
   private rightTracker = new PoseTracker();
@@ -54,11 +55,14 @@ class App {
       leftOverlay: this.leftOverlay,
       rightOverlay: this.rightOverlay,
       container: this.calibPanel,
+      overlay: this.countdownEl,
       onExit: () => this.exitCalibration(),
-      onCalibrated: (rms) =>
+      onCalibrated: (rms) => {
         this.setStatus(
           `キャリブ保存完了 RMS=${rms.toFixed(3)}px。次の録画から正しい奥行きで復元されます。`,
-        ),
+        );
+        this.setCalibBadge(true, rms); // 撮影画面のバッジを即更新（サーバー再問い合わせ不要）
+      },
     });
   }
 
@@ -80,10 +84,13 @@ class App {
     // サーバー/Blender 状況の確認
     try {
       const h = await getHealth();
+      this.setCalibBadge(h.has_calibration, h.calibration_rms);
       if (!h.blender_path) {
         this.setStatus("注意: サーバーが Blender を検出できていません。FBX出力には Blender が必要です。", true);
       }
     } catch {
+      this.calibStatusEl.textContent = "サーバー未接続";
+      this.calibStatusEl.className = "calib-badge";
       this.setStatus("注意: サーバーに接続できません。`reconstruct`/`export` は使えません。", true);
     }
 
@@ -271,6 +278,8 @@ class App {
 
   private exitCalibration(): void {
     this.mode = "capture";
+    this.calibrator.stop(); // ライブ検出ループと大きな文字案内を止める
+    this.countdownEl.classList.add("hidden");
     this.calibPanel.classList.add("hidden");
     this.previewBlock.classList.remove("hidden");
     this.recordBtn.classList.remove("hidden");
@@ -288,6 +297,19 @@ class App {
   private setStatus(msg: string, warn = false): void {
     this.statusEl.textContent = msg;
     this.statusEl.classList.toggle("warn", warn);
+  }
+
+  /** 撮影画面のキャリブ状態バッジ（手順4の前提が満たされているかをユーザーに明示）。 */
+  private setCalibBadge(calibrated: boolean, rms: number | null): void {
+    const el = this.calibStatusEl;
+    if (calibrated) {
+      const err = rms != null ? ` 誤差 RMS=${rms.toFixed(3)}px` : "";
+      el.textContent = `✅ キャリブ済み${err}`;
+      el.className = "calib-badge ok";
+    } else {
+      el.textContent = "⚠ 未キャリブ（録画前にキャリブ推奨）";
+      el.className = "calib-badge warn";
+    }
   }
 }
 

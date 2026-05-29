@@ -17,6 +17,25 @@ from .config import data_dir
 _configured = False
 ROOT_LOGGER = "dualcam"
 
+# 高頻度ポーリングで叩かれ、アクセスログがコンソールを埋めてしまうエンドポイント。
+# （キャリブ画面のライブ検出は ~2.5fps で /calibrate/detect を叩き続ける）
+_NOISY_ACCESS_PATHS = ("/calibrate/detect",)
+
+
+class _NoisyAccessFilter(logging.Filter):
+    """uvicorn のアクセスログから高頻度ポーリング系のリクエストを除外する。
+
+    uvicorn のアクセスログは args=(client, method, path, http_version, status) で組まれるため、
+    path(args[2]) を見て該当パスのレコードだけ落とす。
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3:
+            path = str(args[2])
+            return not any(path.startswith(p) for p in _NOISY_ACCESS_PATHS)
+        return True
+
 
 def setup_logging() -> None:
     """親ロガー 'dualcam' にコンソール＋ファイルハンドラを一度だけ取り付ける。"""
@@ -41,6 +60,11 @@ def setup_logging() -> None:
     logger.addHandler(file_handler)
 
     logger.propagate = False  # ルートロガーへの二重出力を防ぐ
+
+    # uvicorn のアクセスログから /calibrate/detect 等のポーリングを抑制（コンソールが埋まるため）。
+    # uvicorn.run() は app 取込み前に logging を構成済みなので、ここで足したフィルタは保持される。
+    logging.getLogger("uvicorn.access").addFilter(_NoisyAccessFilter())
+
     _configured = True
     logger.info("logging initialized -> %s", logs_dir / "dualcam.log")
 

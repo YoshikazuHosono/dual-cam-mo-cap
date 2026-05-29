@@ -42,5 +42,6 @@ export interface HealthResponse {
   status: string;
   blender_path: string | null;
   has_calibration: boolean;
+  calibration_rms: number | null;
   version: string;
 }
