@@ -204,9 +204,6 @@ async def calibrate_detect(
 ) -> dict:
     """1ペアの画像でチェッカーボード検出可否＋コーナー(正規化座標)を返す。撮影中の即フィードバック用。"""
     pattern = (pattern_cols, pattern_rows)
-    flags = (
-        cv2.CALIB_CB_ADAPTIVE_THRESH + cv2.CALIB_CB_NORMALIZE_IMAGE + cv2.CALIB_CB_FAST_CHECK
-    )
 
     async def _detect(upload: UploadFile) -> tuple[bool, list[list[float]]]:
         buf = np.frombuffer(await upload.read(), dtype=np.uint8)
@@ -214,15 +211,17 @@ async def calibrate_detect(
         if img is None:
             raise HTTPException(status_code=400, detail=f"画像をデコードできません: {upload.filename}")
         h, w = img.shape[:2]
-        # 高速化のため縮小画像で検出（正規化座標で返すのでスケール戻し不要）
-        scale = 640.0 / w if w > 640 else 1.0
+        # 大きすぎる時だけ控えめに縮小（検出精度を保つため最小限に）
+        scale = 1280.0 / w if w > 1280 else 1.0
         small = cv2.resize(img, (int(w * scale), int(h * scale))) if scale < 1.0 else img
         sh, sw = small.shape[:2]
-        found, corners = cv2.findChessboardCorners(small, pattern, flags=flags)
+        corners = calib_mod.find_board_corners(small, pattern)
         pts = (
-            [[float(c[0][0] / sw), float(c[0][1] / sh)] for c in corners] if found else []
+            [[float(c[0][0] / sw), float(c[0][1] / sh)] for c in corners]
+            if corners is not None
+            else []
         )
-        return bool(found), pts
+        return corners is not None, pts
 
     fl, cl = await _detect(left)
     fr, cr = await _detect(right)

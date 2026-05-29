@@ -208,6 +208,33 @@ def calibrate_from_points(
     )
 
 
+def find_board_corners(
+    gray: NDArray[np.uint8], pattern_size: tuple[int, int]
+) -> NDArray[np.float32] | None:
+    """グレースケール画像からチェッカーボードの内側コーナーを検出する（頑丈版）。
+
+    照明・歪みに強い findChessboardCornersSB を優先し、失敗時に従来法へフォールバックする。
+    返り値は (N,1,2) float32、未検出なら None。
+    """
+    # 1) SB（sector-based）: 部分的な照明ムラやボケに強い。サブピクセル精度込み。
+    found, corners = cv2.findChessboardCornersSB(
+        gray,
+        pattern_size,
+        flags=cv2.CALIB_CB_NORMALIZE_IMAGE + cv2.CALIB_CB_EXHAUSTIVE + cv2.CALIB_CB_ACCURACY,
+    )
+    if found:
+        return corners.astype(np.float32)
+    # 2) 従来法フォールバック
+    found, corners = cv2.findChessboardCorners(
+        gray, pattern_size, flags=cv2.CALIB_CB_ADAPTIVE_THRESH + cv2.CALIB_CB_NORMALIZE_IMAGE
+    )
+    if found:
+        criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-3)
+        corners = cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), criteria)
+        return corners.astype(np.float32)
+    return None
+
+
 def stereo_calibrate(
     left_images: list[NDArray[np.uint8]],
     right_images: list[NDArray[np.uint8]],
@@ -237,16 +264,13 @@ def stereo_calibrate(
     img_points_l: list[NDArray[np.float32]] = []
     img_points_r: list[NDArray[np.float32]] = []
 
-    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-3)
     for li, ri in zip(left_images, right_images):
         gl = li if li.ndim == 2 else cv2.cvtColor(li, cv2.COLOR_BGR2GRAY)
         gr = ri if ri.ndim == 2 else cv2.cvtColor(ri, cv2.COLOR_BGR2GRAY)
-        ok_l, cl = cv2.findChessboardCorners(gl, pattern_size)
-        ok_r, cr = cv2.findChessboardCorners(gr, pattern_size)
-        if not (ok_l and ok_r):
+        cl = find_board_corners(gl, pattern_size)
+        cr = find_board_corners(gr, pattern_size)
+        if cl is None or cr is None:
             continue  # 両方で検出できたペアだけ採用
-        cl = cv2.cornerSubPix(gl, cl, (11, 11), (-1, -1), criteria)
-        cr = cv2.cornerSubPix(gr, cr, (11, 11), (-1, -1), criteria)
         obj_points.append(objp)
         img_points_l.append(cl)
         img_points_r.append(cr)
