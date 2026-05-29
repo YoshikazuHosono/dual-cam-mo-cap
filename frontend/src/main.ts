@@ -3,6 +3,7 @@
 
 import { getHealth } from "./api";
 import { bindCamera, listCameras, populateCameraSelect, type CameraDevice } from "./camera";
+import { Calibrator } from "./calibration";
 import { Editor } from "./editor";
 import { POSE_CONNECTIONS, PoseTracker, resultToLandmarks } from "./pose";
 import { PreviewSkeleton } from "./preview3d";
@@ -11,7 +12,7 @@ import { installGlobalHandlers, logError, logInfo } from "./log";
 import type { Landmark } from "./types";
 import "./style.css";
 
-type Mode = "capture" | "editor";
+type Mode = "capture" | "editor" | "calibrate";
 
 const $ = <T extends HTMLElement>(sel: string): T => {
   const el = document.querySelector<T>(sel);
@@ -32,17 +33,33 @@ class App {
   private statusEl = $<HTMLElement>("#status");
   private captureSection = $<HTMLElement>("#capture");
   private editorSection = $<HTMLElement>("#editor");
+  private calibBtn = $<HTMLButtonElement>("#calib-btn");
+  private calibPanel = $<HTMLElement>("#calib-panel");
+  private previewBlock = $<HTMLElement>("#preview-block");
 
   private leftTracker = new PoseTracker();
   private rightTracker = new PoseTracker();
   private preview: PreviewSkeleton;
   private recorder = new Recorder(30);
   private editor: Editor;
+  private calibrator: Calibrator;
   private cameras: CameraDevice[] = [];
 
   constructor() {
     this.preview = new PreviewSkeleton($<HTMLCanvasElement>("#preview3d"));
     this.editor = new Editor(this.editorSection, { onBack: () => this.showCapture() });
+    this.calibrator = new Calibrator({
+      leftVideo: this.leftVideo,
+      rightVideo: this.rightVideo,
+      leftOverlay: this.leftOverlay,
+      rightOverlay: this.rightOverlay,
+      container: this.calibPanel,
+      onExit: () => this.exitCalibration(),
+      onCalibrated: (rms) =>
+        this.setStatus(
+          `キャリブ保存完了 RMS=${rms.toFixed(3)}px。次の録画から正しい奥行きで復元されます。`,
+        ),
+    });
   }
 
   async init(): Promise<void> {
@@ -73,6 +90,7 @@ class App {
     await this.setupCameras();
 
     this.recordBtn.addEventListener("click", () => this.onRecordClick());
+    this.calibBtn.addEventListener("click", () => this.enterCalibration());
     this.leftSelect.addEventListener("change", () =>
       this.rebind(this.leftVideo, this.leftSelect.value),
     );
@@ -234,6 +252,37 @@ class App {
     this.editorSection.classList.add("hidden");
     this.captureSection.classList.remove("hidden");
     this.setStatus("撮影画面に戻りました。");
+  }
+
+  private enterCalibration(): void {
+    if (this.cameras.length < 2) {
+      this.setStatus("キャリブレーションには2台のカメラが必要です。", true);
+      return;
+    }
+    this.mode = "calibrate";
+    this.previewBlock.classList.add("hidden");
+    this.recordBtn.classList.add("hidden");
+    this.calibBtn.classList.add("hidden");
+    this.clearOverlays();
+    this.calibPanel.classList.remove("hidden");
+    this.calibrator.reset();
+    logInfo("キャリブ画面へ");
+  }
+
+  private exitCalibration(): void {
+    this.mode = "capture";
+    this.calibPanel.classList.add("hidden");
+    this.previewBlock.classList.remove("hidden");
+    this.recordBtn.classList.remove("hidden");
+    this.calibBtn.classList.remove("hidden");
+    this.clearOverlays();
+    this.setStatus("撮影画面に戻りました。");
+  }
+
+  private clearOverlays(): void {
+    for (const ov of [this.leftOverlay, this.rightOverlay]) {
+      ov.getContext("2d")?.clearRect(0, 0, ov.width, ov.height);
+    }
   }
 
   private setStatus(msg: string, warn = false): void {

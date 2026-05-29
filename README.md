@@ -103,12 +103,19 @@ curl -X POST http://localhost:8000/reconstruct -H "Content-Type: application/jso
 
 ## キャリブレーション
 
-正確な3D復元にはステレオキャリブレーションが必要です。手順は
-**[docs/CALIBRATION.md](docs/CALIBRATION.md)** を参照してください（チェッカーボード使用）。
+正確な3D復元にはステレオキャリブレーションが必要です（未設定だと合成リグでフォールバックし、
+動きはするが**奥行きが不正確**）。**ブラウザの「キャリブレーション」ボタンから実施できます。**
 
-`POST /calibrate`（multipart）に左右の画像ペア群を送ると、結果が `server/data/calibration.json`
-に保存され、以降の `/reconstruct` で使われます。**キャリブ未設定の場合は合成リグで
-フォールバック**して動きますが、3D精度は出ません（土台を止めないための暫定動作）。
+1. 印刷用チェッカーボードを用意 — `docs/checkerboard_9x6_25mm.svg` を
+   **100%（フィット無効）で印刷**し、平らな板に貼る（スケールバー「50mm」を定規で確認）。
+   別仕様は `python server/scripts/make_checkerboard.py --inner-cols 9 --inner-rows 6 --square-mm 25`。
+2. カメラ2台を**固定**。アプリで「キャリブレーション」→ ボードを両カメラに同時に映しながら、
+   角度・距離・位置を変えて「ペアを撮影」を15回ほど。両方で検出（緑点）されたペアだけ採用。
+3. 「キャリブ実行」→ 再投影誤差(RMS)が表示され `server/data/calibration.json` に保存。
+   **以降の録画から正しい奥行きで復元**されます（RMS<1.0px が目安）。
+
+詳しいコツは **[docs/CALIBRATION.md](docs/CALIBRATION.md)**。API は `POST /calibrate`（一括）と
+`POST /calibrate/detect`（撮影中の検出フィードバック）。
 
 ---
 

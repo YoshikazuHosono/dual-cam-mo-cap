@@ -174,6 +174,40 @@ def find_checkerboard_corners(
     return corners_list, used
 
 
+def calibrate_from_points(
+    object_points: list[NDArray[np.float32]],
+    img_points_l: list[NDArray[np.float32]],
+    img_points_r: list[NDArray[np.float32]],
+    image_size: tuple[int, int],
+) -> StereoCalibration:
+    """検出済みの対応点群からステレオキャリブレーションを計算する（画像非依存）。
+
+    画像検出(findChessboardCorners)と数値計算を分離しておくことで、合成投影点による
+    数理検証（テスト）が画像レンダリング無しで行える。距離単位はメートル。
+    """
+    if len(object_points) < 3:
+        raise ValueError(f"有効なビューが不足しています（{len(object_points)}）。")
+    # 各カメラ単体の内部パラメータ
+    _, K1, d1, _, _ = cv2.calibrateCamera(object_points, img_points_l, image_size, None, None)
+    _, K2, d2, _, _ = cv2.calibrateCamera(object_points, img_points_r, image_size, None, None)
+    # 内部を固定して外部(R,T)を推定
+    rms, K1, d1, K2, d2, R, T, _, _ = cv2.stereoCalibrate(
+        object_points,
+        img_points_l,
+        img_points_r,
+        K1,
+        d1,
+        K2,
+        d2,
+        image_size,
+        flags=cv2.CALIB_FIX_INTRINSIC,
+        criteria=(cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 100, 1e-5),
+    )
+    return StereoCalibration(
+        image_size=image_size, K1=K1, dist1=d1, K2=K2, dist2=d2, R=R, T=T, rms=float(rms)
+    )
+
+
 def stereo_calibrate(
     left_images: list[NDArray[np.uint8]],
     right_images: list[NDArray[np.uint8]],
@@ -223,24 +257,4 @@ def stereo_calibrate(
             "チェッカーボードが両カメラに同時に映るカットを増やしてください。"
         )
 
-    # 各カメラ単体のキャリブレーション
-    _, K1, d1, _, _ = cv2.calibrateCamera(obj_points, img_points_l, image_size, None, None)
-    _, K2, d2, _, _ = cv2.calibrateCamera(obj_points, img_points_r, image_size, None, None)
-
-    # 内部を固定して外部(R,T)を推定
-    flags = cv2.CALIB_FIX_INTRINSIC
-    rms, K1, d1, K2, d2, R, T, _, _ = cv2.stereoCalibrate(
-        obj_points,
-        img_points_l,
-        img_points_r,
-        K1,
-        d1,
-        K2,
-        d2,
-        image_size,
-        flags=flags,
-        criteria=(cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 100, 1e-5),
-    )
-    return StereoCalibration(
-        image_size=image_size, K1=K1, dist1=d1, K2=K2, dist2=d2, R=R, T=T, rms=float(rms)
-    )
+    return calibrate_from_points(obj_points, img_points_l, img_points_r, image_size)

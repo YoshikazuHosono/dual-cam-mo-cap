@@ -61,3 +61,46 @@ export function downloadBlob(blob: Blob, filename: string): void {
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+export interface DetectResult {
+  found_left: boolean;
+  found_right: boolean;
+  corners_left: number[][]; // 正規化座標 [[x,y],...]
+  corners_right: number[][];
+}
+
+/** 1ペアの画像でチェッカーボード検出可否を確認（撮影中フィードバック）。 */
+export async function calibrateDetect(
+  left: Blob,
+  right: Blob,
+  cols: number,
+  rows: number,
+): Promise<DetectResult> {
+  const fd = new FormData();
+  fd.append("left", left, "l.jpg");
+  fd.append("right", right, "r.jpg");
+  fd.append("pattern_cols", String(cols));
+  fd.append("pattern_rows", String(rows));
+  const res = await fetch("/calibrate/detect", { method: "POST", body: fd });
+  if (!res.ok) throw new Error(`/calibrate/detect (${res.status}): ${await res.text()}`);
+  return (await res.json()) as DetectResult;
+}
+
+/** 収集したペア群でステレオキャリブレーションを実行・保存。RMS(px)を返す。 */
+export async function calibrateRun(
+  lefts: Blob[],
+  rights: Blob[],
+  cols: number,
+  rows: number,
+  squareMm: number,
+): Promise<{ rms_px: number; image_size: number[] }> {
+  const fd = new FormData();
+  lefts.forEach((b, i) => fd.append("left", b, `l${i}.jpg`));
+  rights.forEach((b, i) => fd.append("right", b, `r${i}.jpg`));
+  fd.append("pattern_cols", String(cols));
+  fd.append("pattern_rows", String(rows));
+  fd.append("square_mm", String(squareMm));
+  const res = await fetch("/calibrate", { method: "POST", body: fd });
+  if (!res.ok) throw new Error(`/calibrate (${res.status}): ${await res.text()}`);
+  return (await res.json()) as { rms_px: number; image_size: number[] };
+}
