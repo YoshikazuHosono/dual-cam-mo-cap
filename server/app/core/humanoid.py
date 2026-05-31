@@ -14,7 +14,14 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from .skeleton import ALL_JOINT_NAMES, camera_to_blender_world, synthesize_joints
+from .skeleton import (
+    ALL_JOINT_NAMES,
+    camera_to_blender_world,
+    estimate_up_vector,
+    level_to_upright,
+    synthesize_joints,
+)
+from .triangulate import one_euro_filter
 
 # (ボーン名, head関節, tail関節, 親ボーン名, グループ)
 # グループで T-pose の正準方向を決める: up=上, arm=水平, leg=下, foot=前
@@ -44,18 +51,15 @@ HUMANOID_BONES: list[tuple[str, str, str, str | None, str]] = [
 HEAD_BONE = "Head"
 
 
-def _smooth_positions(arr: NDArray[np.float64], window: int) -> NDArray[np.float64]:
-    """(T,J,3) を時間方向に移動平均。window<=1 で無効。"""
+def _smooth_positions(arr: NDArray[np.float64], window: int, fps: float) -> NDArray[np.float64]:
+    """(T,J,3) を One Euro Filter で平滑。window<=1 で無効。
+
+    reconstruct 経路で既に One Euro 済みの入力にも乗るので、二重平滑でラグが増えないよう
+    min_cutoff を高めにして軽くかける（直接 humanoid を叩くダミー経路ではこれが唯一の平滑）。
+    """
     if window <= 1 or arr.shape[0] <= 2:
         return arr
-    t_len = arr.shape[0]
-    half = window // 2
-    out = np.empty_like(arr)
-    for t in range(t_len):
-        lo = max(0, t - half)
-        hi = min(t_len, t + half + 1)
-        out[t] = arr[lo:hi].mean(axis=0)
-    return out
+    return one_euro_filter(arr, fps, min_cutoff=2.0, beta=0.7)
 
 
 def build_tpose_fbx_document(
@@ -64,6 +68,7 @@ def build_tpose_fbx_document(
     *,
     scale: float = 1.0,
     smoothing_window: int = 7,
+    level_ground: bool = True,
 ) -> dict:
     """(T,33,3) カメラ座標の3D点列 → T-pose バインドの FBX 中間ドキュメント。
 
@@ -77,7 +82,10 @@ def build_tpose_fbx_document(
     """
     pts = synthesize_joints(np.asarray(points_3d, dtype=np.float64))  # (T,38,3) カメラ系
     world = camera_to_blender_world(pts, scale=scale)  # (T,38,3) Blender Z-up
-    world = _smooth_positions(world, smoothing_window)
+    # カメラの俯角/ロール由来の前傾・斜めを補正（被写体の上方向を鉛直へ立て直す）。
+    if level_ground:
+        world = level_to_upright(world, estimate_up_vector(world, ALL_JOINT_NAMES))
+    world = _smooth_positions(world, smoothing_window, fps)
     t_len = world.shape[0]
     jidx = {n: i for i, n in enumerate(ALL_JOINT_NAMES)}
 

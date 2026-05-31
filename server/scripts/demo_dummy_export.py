@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import blender  # noqa: E402
-from app.core import skeleton, synthetic, triangulate  # noqa: E402
+from app.core import humanoid, synthetic, triangulate  # noqa: E402
 
 
 def main() -> int:
@@ -37,7 +37,8 @@ def main() -> int:
     )
     print(f"[1/2] 三角測量で復元: {pts.shape} (T, 関節, xyz)")
 
-    doc = skeleton.build_fbx_document(pts, args.fps)
+    # 本番の /export/fbx と同じ Unity Humanoid 経路（T-poseバインド＋FK回転）で書き出す
+    doc = humanoid.build_tpose_fbx_document(pts, args.fps)
     found = blender.find_blender()
     if not found:
         print("[!] Blender が見つかりません。BLENDER_PATH を設定してください。", file=sys.stderr)

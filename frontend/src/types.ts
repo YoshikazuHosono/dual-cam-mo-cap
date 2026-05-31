@@ -36,6 +36,7 @@ export interface ExportOptions {
   scale: number;
   up_axis: UpAxis;
   fps?: number;
+  level_ground?: boolean; // 床の傾き（前傾・斜め）の自動補正。既定 true
 }
 
 export interface HealthResponse {

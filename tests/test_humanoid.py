@@ -57,3 +57,57 @@ def test_legs_attach_to_hips() -> None:
     doc = build_tpose_fbx_document(motion, fps=30.0)
     assert _bone(doc, "LeftUpperLeg")["parent"] == "Hips"
     assert _bone(doc, "RightUpperLeg")["parent"] == "Hips"
+
+
+def _camera_upright_pose(num_frames: int = 20) -> np.ndarray:
+    """カメラ座標(y下,z前)で直立した (T,33,3)。前傾レベリング検証の素材。"""
+    cam = np.zeros((num_frames, 33, 3))
+    cam[:] = np.array([0.0, 0.0, 2.5])  # 既定はおおよそ体の中心
+    joints = {
+        0: [0.0, -0.78, 2.5],  # nose
+        7: [-0.07, -0.72, 2.5],  # left_ear
+        8: [0.07, -0.72, 2.5],  # right_ear
+        11: [-0.18, -0.5, 2.5],  # left_shoulder
+        12: [0.18, -0.5, 2.5],  # right_shoulder
+        23: [-0.12, 0.0, 2.5],  # left_hip
+        24: [0.12, 0.0, 2.5],  # right_hip
+        25: [-0.11, 0.42, 2.5],  # left_knee
+        26: [0.11, 0.42, 2.5],  # right_knee
+        27: [-0.1, 0.85, 2.5],  # left_ankle
+        28: [0.1, 0.85, 2.5],  # right_ankle
+    }
+    for i, p in joints.items():
+        cam[:, i] = p
+    return cam
+
+
+def _pitch_x(pts: np.ndarray, deg: float) -> np.ndarray:
+    a = np.radians(deg)
+    c, s = np.cos(a), np.sin(a)
+    rot = np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
+    return pts @ rot.T
+
+
+def _body_axis_z_and_y(doc: dict) -> tuple[float, float]:
+    """doc フレームの体軸(neck→ankle中点)の中央値方向の z, y 成分を返す。"""
+    arr = np.array([f["points"] for f in doc["frames"]])  # (T,38,3)
+    idx = {n: i for i, n in enumerate(doc["joints"])}
+    ankle_mid = (arr[:, idx["left_ankle"]] + arr[:, idx["right_ankle"]]) / 2.0
+    axis = arr[:, idx["neck"]] - ankle_mid
+    axis = axis / np.linalg.norm(axis, axis=1)[:, None]
+    med = np.median(axis, axis=0)
+    return float(med[2]), float(med[1])
+
+
+def test_level_ground_corrects_forward_tilt() -> None:
+    """カメラを前傾(俯角)させた撮影でも level_ground=True なら体軸が鉛直へ戻る。"""
+    cam = _pitch_x(_camera_upright_pose(), 18.0)  # 18°のカメラ前傾を模擬
+
+    on_z, _ = _body_axis_z_and_y(build_tpose_fbx_document(cam, fps=30.0, level_ground=True))
+    off_z, off_y = _body_axis_z_and_y(
+        build_tpose_fbx_document(cam, fps=30.0, level_ground=False)
+    )
+
+    assert on_z > 0.99, f"補正ONで体軸が鉛直に戻っていない (z={on_z})"
+    assert off_z < 0.99, f"補正OFFなのに傾きが消えている (z={off_z})"
+    assert abs(off_y) > 0.1, f"補正OFFで前傾(Y成分)が出ていない (y={off_y})"

@@ -267,3 +267,31 @@ button:disabled {
   font-weight: 700;
   min-height: 20px;
 }
+
+/* カメラ設置ガイド */
+#guide-btn {
+  background: #455a64;
+  color: #fff;
+}
+.guide-panel {
+  margin-top: 16px;
+}
+.camera-guide h2 {
+  font-size: 18px;
+}
+.camera-guide .guide-figure {
+  width: 100%;
+  max-width: 980px;
+  border-radius: 8px;
+  background: #fff; /* 図は白地。暗テーマでも見やすいよう白背景のまま見せる */
+  display: block;
+}
+.camera-guide ul {
+  padding-left: 1.2em;
+  line-height: 1.7;
+  font-size: 14px;
+}
+.camera-guide .warn-line {
+  color: var(--warn);
+  font-weight: 700;
+}

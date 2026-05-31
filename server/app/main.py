@@ -106,6 +106,7 @@ def reconstruct(req: ReconstructRequest) -> ReconstructResponse:
         calib.P1,
         calib.P2,
         calib.image_size,
+        fps=req.fps or 30.0,
         smoothing_window=req.smoothing_window,
         visibility_threshold=req.visibility_threshold,
     )
@@ -131,16 +132,19 @@ def export_fbx(req: ExportFbxRequest) -> FileResponse:
 
     fps = req.options.fps or req.fps or 30.0
     # Unity Humanoid 向け: T-poseバインド＋FK回転で書き出す（標準リターゲット対応）
-    doc = humanoid.build_tpose_fbx_document(pts[:, :33], fps, scale=req.options.scale)
+    doc = humanoid.build_tpose_fbx_document(
+        pts[:, :33], fps, scale=req.options.scale, level_ground=req.options.level_ground
+    )
     doc["up_axis"] = req.options.up_axis
 
     out_path = config.output_dir() / f"mocap_{uuid4().hex[:8]}.fbx"
     log.info(
-        "export/fbx: frames=%d fps=%.1f scale=%s up=%s -> %s",
+        "export/fbx: frames=%d fps=%.1f scale=%s up=%s level=%s -> %s",
         pts.shape[0],
         fps,
         req.options.scale,
         req.options.up_axis,
+        req.options.level_ground,
         out_path.name,
     )
     try:

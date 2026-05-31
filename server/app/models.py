@@ -54,6 +54,8 @@ class ExportOptions(BaseModel):
     scale: float = 1.0
     up_axis: Literal["Y", "Z"] = "Y"
     fps: float | None = None  # 未指定なら入力の fps を使う
+    # 床の傾き（カメラ俯角/ロール由来の前傾・斜め）を自動補正する。意図的に傾く演技では切る。
+    level_ground: bool = True
 
 
 class ExportFbxRequest(BaseModel):

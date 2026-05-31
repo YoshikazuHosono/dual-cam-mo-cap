@@ -4,6 +4,7 @@
 import { getHealth } from "./api";
 import { bindCamera, listCameras, populateCameraSelect, type CameraDevice } from "./camera";
 import { Calibrator } from "./calibration";
+import { CameraGuide } from "./cameraGuide";
 import { Editor } from "./editor";
 import { POSE_CONNECTIONS, PoseTracker, resultToLandmarks } from "./pose";
 import { PreviewSkeleton } from "./preview3d";
@@ -12,7 +13,7 @@ import { installGlobalHandlers, logError, logInfo } from "./log";
 import type { Landmark } from "./types";
 import "./style.css";
 
-type Mode = "capture" | "editor" | "calibrate";
+type Mode = "capture" | "editor" | "calibrate" | "guide";
 
 const $ = <T extends HTMLElement>(sel: string): T => {
   const el = document.querySelector<T>(sel);
@@ -35,6 +36,8 @@ class App {
   private editorSection = $<HTMLElement>("#editor");
   private calibBtn = $<HTMLButtonElement>("#calib-btn");
   private calibPanel = $<HTMLElement>("#calib-panel");
+  private guideBtn = $<HTMLButtonElement>("#guide-btn");
+  private guidePanel = $<HTMLElement>("#guide-panel");
   private previewBlock = $<HTMLElement>("#preview-block");
   private calibStatusEl = $<HTMLElement>("#calib-status");
 
@@ -64,6 +67,8 @@ class App {
         this.setCalibBadge(true, rms); // 撮影画面のバッジを即更新（サーバー再問い合わせ不要）
       },
     });
+    // ガイドは静的パネル。構築時に中身を組むだけで、以降インスタンス参照は不要。
+    new CameraGuide(this.guidePanel, { onExit: () => this.exitGuide() });
   }
 
   async init(): Promise<void> {
@@ -98,6 +103,7 @@ class App {
 
     this.recordBtn.addEventListener("click", () => this.onRecordClick());
     this.calibBtn.addEventListener("click", () => this.enterCalibration());
+    this.guideBtn.addEventListener("click", () => this.enterGuide());
     this.leftSelect.addEventListener("change", () =>
       this.rebind(this.leftVideo, this.leftSelect.value),
     );
@@ -270,6 +276,7 @@ class App {
     this.previewBlock.classList.add("hidden");
     this.recordBtn.classList.add("hidden");
     this.calibBtn.classList.add("hidden");
+    this.guideBtn.classList.add("hidden");
     this.clearOverlays();
     this.calibPanel.classList.remove("hidden");
     this.calibrator.reset();
@@ -284,7 +291,28 @@ class App {
     this.previewBlock.classList.remove("hidden");
     this.recordBtn.classList.remove("hidden");
     this.calibBtn.classList.remove("hidden");
+    this.guideBtn.classList.remove("hidden");
     this.clearOverlays();
+    this.setStatus("撮影画面に戻りました。");
+  }
+
+  /** カメラ設置ガイド（撮影前の配置決め）。カメラ未接続でも開ける静的案内。 */
+  private enterGuide(): void {
+    this.mode = "guide";
+    this.previewBlock.classList.add("hidden");
+    this.recordBtn.classList.add("hidden");
+    this.calibBtn.classList.add("hidden");
+    this.guideBtn.classList.add("hidden");
+    this.guidePanel.classList.remove("hidden");
+  }
+
+  private exitGuide(): void {
+    this.mode = "capture";
+    this.guidePanel.classList.add("hidden");
+    this.previewBlock.classList.remove("hidden");
+    this.recordBtn.classList.remove("hidden");
+    this.calibBtn.classList.remove("hidden");
+    this.guideBtn.classList.remove("hidden");
     this.setStatus("撮影画面に戻りました。");
   }
 

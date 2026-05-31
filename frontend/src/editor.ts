@@ -22,6 +22,7 @@ export class Editor {
   private canvas!: HTMLCanvasElement;
   private scaleInput!: HTMLInputElement;
   private axisSelect!: HTMLSelectElement;
+  private levelInput!: HTMLInputElement;
   private exportBtn!: HTMLButtonElement;
   private filenameInput!: HTMLInputElement;
   private playBtn!: HTMLButtonElement;
@@ -64,6 +65,9 @@ export class Editor {
             <option value="Z">Z-up (Blender)</option>
           </select>
         </label>
+        <label title="カメラの俯角/ロール由来の前傾・斜めを補正します。意図的に傾く演技では外してください。">
+          <input type="checkbox" class="opt-level" checked /> 床の傾きを自動補正
+        </label>
       </div>
       <div class="trim-row">
         <label>ファイル名</label>
@@ -84,6 +88,7 @@ export class Editor {
     this.status = this.root.querySelector(".export-status")!;
     this.scaleInput = this.root.querySelector(".opt-scale")!;
     this.axisSelect = this.root.querySelector(".opt-axis")!;
+    this.levelInput = this.root.querySelector(".opt-level")!;
     this.exportBtn = this.root.querySelector(".btn-export")!;
     this.filenameInput = this.root.querySelector(".opt-filename")!;
     this.playBtn = this.root.querySelector(".btn-play")!;
@@ -277,6 +282,7 @@ export class Editor {
         scale: Number(this.scaleInput.value) || 1.0,
         up_axis: this.axisSelect.value as UpAxis,
         fps: recon.fps,
+        level_ground: this.levelInput.checked,
       };
       const blob = await exportFbx(recon.fps, recon.frames, options);
       const filename = this.resolveFilename();

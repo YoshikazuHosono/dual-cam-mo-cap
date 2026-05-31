@@ -77,6 +77,10 @@ cd frontend && npm run dev
 > リアルタイムプレビューは MediaPipe の各視点3D推定ベースの簡易表示です。
 > 厳密な三角測量は録画後にサーバーが行います。
 
+> **カメラの置き方で精度が大きく変わります。** アプリの「📐 カメラ設置ガイド」ボタン、または
+> [docs/CAMERA_PLACEMENT.md](docs/CAMERA_PLACEMENT.md) を参照（水平に・胸〜腰の高さ・約2.5〜3m・左右に開いて）。
+> とくにカメラを**下向き（俯角）**にすると直立が前傾して出力されます（出力オプションの自動補正は既定ON）。
+
 ---
 
 ## 実機が無くても試す（ダミーデータ経路）
@@ -109,7 +113,7 @@ curl -X POST http://localhost:8000/reconstruct -H "Content-Type: application/jso
 1. 印刷用チェッカーボードを用意 — `docs/checkerboard_9x6_25mm.svg` を
    **100%（フィット無効）で印刷**し、平らな板に貼る（スケールバー「50mm」を定規で確認）。
    別仕様は `python server/scripts/make_checkerboard.py --inner-cols 9 --inner-rows 6 --square-mm 25`。
-2. カメラ2台を**固定**。アプリで「キャリブレーション」→ ボードを両カメラに同時に映しながら、
+2. カメラ2台を**固定**（配置は[カメラ設置ガイド](docs/CAMERA_PLACEMENT.md)参照）。アプリで「キャリブレーション」→ ボードを両カメラに同時に映しながら、
    角度・距離・位置を変えて「ペアを撮影」を15回ほど。両方で検出（緑点）されたペアだけ採用。
 3. 「キャリブ実行」→ 再投影誤差(RMS)が表示され `server/data/calibration.json` に保存。
    **以降の録画から正しい奥行きで復元**されます（RMS<1.0px が目安）。

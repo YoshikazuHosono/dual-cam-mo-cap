@@ -134,13 +134,92 @@ def synthesize_joints(points_3d: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def camera_to_blender_world(points: NDArray[np.float64], scale: float = 1.0) -> NDArray[np.float64]:
-    """OpenCVカメラ座標 (x右,y下,z前) → Blender世界 (x右,y前,z上)。(x,y,z)->(x,z,-y)。"""
+    """OpenCVカメラ座標 (x右,y下,z前) → Blender世界 (x右,y前,z上)。(x,y,z)->(x,z,-y)。
+
+    注意: この変換は「カメラ1のY軸＝真下（重力）」を仮定している。机/モニタ上のWebカメラは
+    被写体へ向けて俯角（前下がり）＋わずかなロールを持つのが普通なので、この仮定のままだと
+    直立した被写体がその角度ぶん前傾・斜めに復元される。対地姿勢の補正は estimate_up_vector /
+    level_to_upright で行う（リグ全体の向きの問題で、キャリブの再投影誤差とは独立）。
+    """
     points = np.asarray(points, dtype=np.float64)
     x = points[..., 0]
     y = points[..., 1]
     z = points[..., 2]
     out = np.stack([x, z, -y], axis=-1) * float(scale)
     return out
+
+
+def estimate_up_vector(
+    points_world: NDArray[np.float64], joint_names: list[str]
+) -> NDArray[np.float64]:
+    """ワールド座標の点列(T,J,3)から被写体の「上」方向（鉛直）を推定する。
+
+    各フレームで体軸 normalize(neck-hips) と脚軸 normalize(hips-ankle_mid) を合成し、
+    時間方向の中央値を取る。直立が支配的な撮影では重力方向に一致する。ヨー回転モーションでも
+    回転軸＝鉛直なので上方向は安定して残る（前後・左右の傾きだけが平均で打ち消される）。
+
+    必要関節（hips/neck/左右ankle）が無い・退化する場合は既定の +Z を返す。
+    """
+    points = np.asarray(points_world, dtype=np.float64)
+    idx = {n: i for i, n in enumerate(joint_names)}
+    needed = ("hips", "neck", "left_ankle", "right_ankle")
+    if points.ndim != 3 or any(n not in idx for n in needed):
+        return np.array([0.0, 0.0, 1.0])
+
+    hips = points[:, idx["hips"]]
+    neck = points[:, idx["neck"]]
+    ankle_mid = (points[:, idx["left_ankle"]] + points[:, idx["right_ankle"]]) / 2.0
+
+    def _unit(v: NDArray[np.float64]) -> NDArray[np.float64]:
+        n = np.linalg.norm(v, axis=1)
+        ok = n > 1e-9
+        out = np.zeros_like(v)
+        out[ok] = v[ok] / n[ok][:, None]
+        return out
+
+    up_per_frame = _unit(neck - hips) + _unit(hips - ankle_mid)  # (T,3)
+    up = np.median(up_per_frame, axis=0)
+    norm = float(np.linalg.norm(up))
+    if norm < 1e-9:
+        return np.array([0.0, 0.0, 1.0])
+    return up / norm
+
+
+def level_to_upright(
+    points_world: NDArray[np.float64], up: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """推定した上方向 up が +Z に一致するよう全点(T,J,3)を最小回転させる（対地姿勢の補正）。
+
+    俯角・ロールでカメラが傾いていると直立した被写体が前傾・斜めに復元されるので、被写体の
+    上方向を鉛直(+Z)へ立て直す。up×(+Z) を軸にした最小回転（Rodrigues）で、剛体回転なので
+    関節間距離は保存される（ヨー＝水平向きには触らない）。
+    """
+    points = np.asarray(points_world, dtype=np.float64)
+    up = np.asarray(up, dtype=np.float64).reshape(3)
+    n = float(np.linalg.norm(up))
+    if n < 1e-9:
+        return points
+    up = up / n
+    target = np.array([0.0, 0.0, 1.0])
+    axis = np.cross(up, target)
+    s = float(np.linalg.norm(axis))
+    c = float(np.dot(up, target))
+    if s < 1e-9:
+        # すでに整列(c≈1) か 反平行(c≈-1)。反平行は X 軸まわり180°で立て直す。
+        if c > 0:
+            return points
+        flip = np.array([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]])
+        return points @ flip.T
+    axis = axis / s
+    k = np.array(
+        [
+            [0.0, -axis[2], axis[1]],
+            [axis[2], 0.0, -axis[0]],
+            [-axis[1], axis[0], 0.0],
+        ]
+    )
+    rot = np.eye(3) + s * k + (1.0 - c) * (k @ k)  # Rodrigues の回転行列
+    return points @ rot.T
 
 
 def build_fbx_document(

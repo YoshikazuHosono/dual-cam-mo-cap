@@ -107,7 +107,7 @@ def _interpolate_nan_along_time(arr: NDArray[np.float64]) -> NDArray[np.float64]
 def _moving_average(arr: NDArray[np.float64], window: int) -> NDArray[np.float64]:
     """(T, ...) 配列を時間方向に移動平均でスムージングする（端は縮小窓）。
 
-    window<=1 のときは何もしない。簡易ジッタ除去。厳密な One Euro Filter は今後の課題(TODO)。
+    window<=1 のときは何もしない。後方互換のため残置（既定経路は one_euro_filter）。
     """
     if window <= 1 or arr.shape[0] <= 2:
         return arr
@@ -121,6 +121,85 @@ def _moving_average(arr: NDArray[np.float64], window: int) -> NDArray[np.float64
     return out
 
 
+def one_euro_filter(
+    arr: NDArray[np.float64],
+    fps: float,
+    *,
+    min_cutoff: float = 1.0,
+    beta: float = 0.5,
+    d_cutoff: float = 1.0,
+) -> NDArray[np.float64]:
+    """(T, ...) 配列を時間方向に One Euro Filter で平滑化する（チャンネル独立）。
+
+    移動平均と違い、ゆっくりした動き（=ジッタ）は強く平滑しつつ、素早い動きには追従して
+    ラグを抑える適応的ローパス。カットオフ周波数を速度に応じて上げるのが肝。
+    参考: Casiez et al., "1€ Filter" (CHI 2012)。
+
+    Args:
+        arr: (T, ...) 時系列。axis=0 が時間。
+        fps: フレームレート。dt=1/fps を時間刻みに使う。
+        min_cutoff: 最小カットオフ[Hz]。小さいほど静止時のジッタを強く除去（ラグ増）。
+        beta: 速度に対するカットオフの増分。大きいほど速い動きへの追従が良くラグが減る。
+        d_cutoff: 速度推定のローパスのカットオフ[Hz]。
+    """
+    a = np.asarray(arr, dtype=np.float64)
+    t_len = a.shape[0]
+    if t_len <= 2 or fps <= 0:
+        return a
+    dt = 1.0 / float(fps)
+
+    def _alpha(cutoff):  # type: ignore[no-untyped-def]
+        # ローパスの平滑係数 alpha = 1/(1 + tau/dt), tau = 1/(2π·cutoff)
+        tau = 1.0 / (2.0 * np.pi * np.asarray(cutoff, dtype=np.float64))
+        return 1.0 / (1.0 + tau / dt)
+
+    out = np.empty_like(a)
+    out[0] = a[0]
+    x_prev = a[0].copy()
+    dx_prev = np.zeros_like(a[0])
+    alpha_d = _alpha(d_cutoff)  # スカラ
+    for t in range(1, t_len):
+        x = a[t]
+        dx = (x - x_prev) / dt
+        edx = alpha_d * dx + (1.0 - alpha_d) * dx_prev  # 速度のローパス
+        cutoff = min_cutoff + beta * np.abs(edx)  # 速いほどカットオフを上げる
+        alpha_x = _alpha(cutoff)  # チャンネルごとの係数
+        x_hat = alpha_x * x + (1.0 - alpha_x) * x_prev
+        out[t] = x_hat
+        x_prev = x_hat
+        dx_prev = edx
+    return out
+
+
+def reject_velocity_spikes(
+    points_3d: NDArray[np.float64],
+    *,
+    k: float = 6.0,
+    min_threshold_m: float = 0.05,
+) -> NDArray[np.float64]:
+    """関節ごとにフレーム間変位が頑健閾値を超える「飛び」を外れ値として時間補間で置換する。
+
+    背面時の左右ランドマーク入替や検出失敗で関節が瞬間的に飛ぶ現象（360°回転で顕著）を抑える。
+    各関節の変位ノルムについて 中央値 + k·1.4826·MAD を閾値にし、超えたフレームの該当関節だけを
+    NaN→時間補間し直す。閾値には下限 min_threshold_m[m] を設け、微小モーション時の過剰除去を防ぐ。
+    速い連続モーションは中央値自体が上がるため過剰に削られない（孤立した外れ値のみ除去）。
+    """
+    pts = np.asarray(points_3d, dtype=np.float64)
+    if pts.ndim != 3 or pts.shape[0] <= 3:
+        return pts
+    out = pts.copy()
+    disp = np.linalg.norm(np.diff(out, axis=0), axis=2)  # (T-1, J) フレーム間変位ノルム
+    for j in range(out.shape[1]):
+        d = disp[:, j]
+        med = float(np.median(d))
+        mad = float(np.median(np.abs(d - med)))
+        thr = max(med + k * 1.4826 * mad, min_threshold_m)
+        bad = np.where(d > thr)[0] + 1  # 異常な遷移の到達フレームを外れ値とみなす
+        if bad.size:
+            out[bad, j] = np.nan
+    return _interpolate_nan_along_time(out)
+
+
 def reconstruct_sequence(
     left_frames: Sequence[dict],
     right_frames: Sequence[dict],
@@ -128,6 +207,7 @@ def reconstruct_sequence(
     P2: NDArray[np.float64],
     image_size: tuple[int, int],
     *,
+    fps: float = 30.0,
     smoothing_window: int = 5,
     visibility_threshold: float = 0.3,
     num_landmarks: int = NUM_LANDMARKS,
@@ -140,7 +220,9 @@ def reconstruct_sequence(
         P1, P2: 左右カメラの射影行列 (3,4)。
         image_size: (width, height)。左右で共通とみなす（webカメラ2台は通常同解像度）。
             ※左右で解像度が異なる構成は今後対応(TODO)。
-        smoothing_window: 移動平均の窓サイズ（奇数推奨, 1で無効）。
+        fps: フレームレート。One Euro Filter の時間刻みに使う。
+        smoothing_window: 平滑のON/OFFゲート（>1 で One Euro Filter を適用, 1以下で無効）。
+            ※実体は移動平均から One Euro へ置換済み。リクエスト契約を壊さないため名前は据え置き。
         visibility_threshold: この値未満の点は信頼できないとみなし時間補間で置換する。
 
     Returns:
@@ -169,6 +251,10 @@ def reconstruct_sequence(
     points_3d[low_conf] = np.nan
     points_3d = _interpolate_nan_along_time(points_3d)
 
-    # 簡易スムージング
-    points_3d = _moving_average(points_3d, smoothing_window)
+    # 後処理（smoothing_window>1 を「後処理ON」のゲートに流用。1以下は生データのまま返す）
+    if smoothing_window > 1:
+        # 背面時のL/R入替・検出失敗による関節の飛びを外れ値除去（360°回転対策）
+        points_3d = reject_velocity_spikes(points_3d)
+        # ジッタ除去: One Euro Filter
+        points_3d = one_euro_filter(points_3d, fps)
     return points_3d

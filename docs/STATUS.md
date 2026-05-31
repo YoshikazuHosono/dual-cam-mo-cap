@@ -10,7 +10,7 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
 
 - 実機キャリブ達成: 再投影誤差 **RMS = 0.344px**（目安 <1.0）。
 - 出力FBX: **T-poseバインド＋Humanoid骨名＋FK回転**（Unity Humanoid が自動マップ）。
-- 自動テスト **17本グリーン**（三角測量・キャリブ数理・スケルトン・T-pose・HTTP E2E・FBX）。
+- 自動テスト **23本グリーン**（三角測量・One Euro・スパイク除去・キャリブ数理・スケルトン・前傾レベリング・T-pose・HTTP E2E・FBX）。
 
 ---
 
@@ -32,21 +32,23 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
 
 ## 🔧 課題・バックログ
 
-### A. 出力精度
-- [ ] **前傾姿勢で出力される**（ユーザー報告）。左カメラの2Dプレビューでは直立なのに、
-      最終出力でわずかに前傾＆体が斜めになる。**要調査**:
-  - キャリブ精度（奥行き方向の数度誤差の可能性）
-  - 胴体合成方向（`skeleton.synthesize_joints` の hips/spine/chest/neck 合成）
-  - 座標変換（`skeleton.camera_to_blender_world`）やカメラのトーイン角の扱い
-  - 関連: `server/app/core/skeleton.py`, `humanoid.py`, `calibration.py`
-- [ ] **ゆっくり1回転（360°ヨー回転）のモーションが破綻する**（ユーザー報告）。直立など正面系は
-      Unity取り込みまでOK確認済みだが、被写体が背を向ける局面で出力が崩れる。**要調査**:
-  - 2台とも正面寄り配置だと**背面が三角測量の死角**になり、奥行きが不定になる。
-  - 背面時に MediaPipe の左右ランドマークが入れ替わる/visibility低下 → 関節が飛ぶ。
-  - 回転で関節方向ベクトルが反転し、`humanoid.py` のFK回転がジンバル的に破綻する可能性。
-  - 関連: `skeleton.synthesize_joints` / `humanoid.py`（FK回転）/ `triangulate.py`（visibility補間）。
-- [ ] ジッタ除去を One Euro Filter 化（現状は移動平均のみ）。`triangulate.py` / `humanoid.py`
-- [ ] 床推定・接地・ルートモーション安定化。
+### A. 出力精度 — 一次対応実施（2026-05-30）。**実機での最終確認待ち**
+- [x] **前傾姿勢で出力される** → **対応**。原因は座標変換 `skeleton.camera_to_blender_world` が
+      「カメラY軸＝真下」を決め打ちしていたこと（机/モニタ上のカメラの俯角・ロールがそのまま前傾・斜めに化けていた）。
+      `skeleton.estimate_up_vector`（体軸=neck-hips＋hips-ankleの時間中央値で鉛直を推定）＋
+      `skeleton.level_to_upright`（推定upを+Zへ最小回転で立て直す剛体回転）を追加し、`humanoid.build_tpose_fbx_document`
+      に `level_ground=True`（既定ON）で適用。編集画面の出力オプションに**「床の傾きを自動補正」トグル**（既定ON／
+      意図的に傾く演技ではOFF）。テスト: `test_skeleton`（推定・leveling）/ `test_humanoid`（18°前傾→鉛直復元）。
+      物理的にカメラを水平に置くのが一番なので**カメラ設置ガイド**（下記F）も追加。**実機で直立が直立に出るか要確認**。
+- [~] **360°ヨー回転で破綻** → **部分緩和（原理的限界は残る）**。
+  - 関節の飛び: `triangulate.reject_velocity_spikes`（変位の頑健閾値=中央値+k·MADで外れ値除去→時間補間）を追加。
+  - FKのジンバル的ポップ: `build_fbx.py` のFKで**クォータニオン符号を前フレームと同半球に連続化**（dot<0で反転）。
+  - 幾何的限界: 2台正面配置だと**背面は三角測量の死角**。完全な解消は2眼では不可。設置ガイドで「広め配置で緩和・
+    背面は不得手」と期待値を明示。**実機で回転モーションの破綻が減るか要確認**。
+- [x] ジッタ除去を **One Euro Filter 化** → `triangulate.one_euro_filter` を追加し `reconstruct_sequence` の平滑を置換
+      （`fps` 引数追加）。`humanoid` 側の平滑も One Euro（二重平滑を避け軽め）。`_moving_average` は後方互換で残置。
+      テスト: `test_triangulate`（ジッタ減＋ランプ追従／スパイク除去）。
+- [ ] 床推定・接地・ルートモーション安定化（leveling は**向きのみ**。接地 z=0 合わせは別途）。
 
 ### B. キャリブレーションUX（ソロ実施を可能に）※ユーザー要望 — ✅ 実装済（2026-05-30）
 - [x] **リアルタイム検出表示**: キャリブ画面に入ると ~2.5fps（400ms throttle）で
@@ -76,6 +78,12 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
       耳・鼻ランドマークから頭の向きベクトルを作って追従させる。`humanoid.py`/`build_fbx.py`。
 
 ### F. その他
+- [x] **カメラ設置ガイド（図）追加**（2026-05-30）。`server/scripts/make_camera_layout.py` が
+      上面図＋側面図のSVGを `docs/camera_layout.svg` と `frontend/public/camera_layout.svg` に生成。
+      アプリに `📐 カメラ設置ガイド` ボタン＋パネル（`frontend/src/cameraGuide.ts`）。`docs/CAMERA_PLACEMENT.md` 新規、
+      README/CALIBRATION から相互リンク。要点: 距離2.5〜3m・間隔1m・視差50〜60°・胸〜腰の高さ・**水平**（下向き厳禁）・背面は不得手。
+- [x] **`demo_dummy_export.py` の修正**（既存バグ）。Humanoid移行(f5bb4dc)後も旧 `skeleton.build_fbx_document` を
+      使っていて `rest_head` KeyError で落ちていた。本番と同じ `humanoid.build_tpose_fbx_document` に修正し E2E復旧。
 - [ ] MediaPipe モデル/wasm の**ローカル配信**（完全オフライン運用）。`frontend/src/pose.ts` のCDN URL差替。
 - [ ] Chest ボーンの Unity マッピング（任意）。出力には Chest があるが Unity 自動マップは Spine 止まり。
 
@@ -95,8 +103,11 @@ python run.py           # 起動 → http://localhost:8000
 - ライセンス制約: 本体MIT、`import bpy` は `scripts/build_fbx.py` のみ（サブプロセス／GPL隔離）
 
 ### 優先度の目安（次にやるなら）
-1. **A（前傾の調査）**: B・C・D 完了済み。残る品質課題の本命。原因切り分け（キャリブ精度／胴体合成／座標変換）から。
-2. **A（ジッタ除去 One Euro Filter）**: 移動平均からの置換で見栄え向上。
-3. **E（head ボーン追従）/ F（オフライン配信）**: 後フェーズ。
+1. **A の実機確認**: 前傾レベリングで直立が直立に出るか／回転モーションの破綻が減ったかを実機録画→Unity取込で確認。
+   過補正（意図的な傾き演技が立ってしまう）があればトグルOFFで運用、必要なら up 推定の重みを調整。
+2. **A（床接地・ルートモーション）**: leveling は向きのみ。足を z=0 に接地させる処理は別途。
+3. **E（head ボーン追従）/ F（オフライン配信）/ E（他DCCリターゲット）**: 後フェーズ。
 
-> B・C・D は 2026-05-30 に実装。tsc/viteビルドで検証済み。**キャリブのソロ撮影体験だけ実機UI確認待ち**。
+> A の一次対応（前傾レベリング＋One Euro＋360°緩和）と F（カメラ設置ガイド）は 2026-05-30 に実装。
+> 検証: pytest **23本グリーン**（新規6本）／`npm run build`(tsc+vite) 通過／Blender E2E（`demo_dummy_export`）でFBX生成成功／
+> 設置図SVGをブラウザプレビューで目視。**A の精度改善の体感とキャリブのソロ撮影体験は実機UI確認待ち**。

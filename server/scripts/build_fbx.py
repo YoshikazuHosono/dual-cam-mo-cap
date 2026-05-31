@@ -100,6 +100,7 @@ def main() -> None:
             child_count[b["parent"]] = child_count.get(b["parent"], 0) + 1
 
     # アーマチュアは原点・無回転なので pose_bone.matrix(=オブジェクト空間) は世界座標と一致
+    prev_q: dict[str, Quaternion] = {}  # 前フレームの各ボーン回転（半球連続化用）
     for fi, frame in enumerate(frames):
         sf = fi + 1
         pts = frame["points"]
@@ -121,6 +122,14 @@ def main() -> None:
             pb.matrix = Matrix.Translation(loc) @ world_q.to_matrix().to_4x4()
             if child_count.get(name, 0) > 0:
                 bpy.context.view_layer.update()  # 子が更新後の親を読めるように
+            # クォータニオン連続化: q と -q は同じ回転だが、前フレームと反対半球だと補間が
+            # 大回りして180°ポップ/ジンバル的破綻に見える（360°ヨー回転で顕著）。符号を揃える。
+            cur = pb.rotation_quaternion.copy()
+            prev = prev_q.get(name)
+            if prev is not None and cur.dot(prev) < 0.0:
+                cur = cur * -1.0
+                pb.rotation_quaternion = cur
+            prev_q[name] = cur
             pb.keyframe_insert("rotation_quaternion", frame=sf)
             pb.keyframe_insert("location", frame=sf)
 
