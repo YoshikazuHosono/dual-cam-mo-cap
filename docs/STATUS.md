@@ -34,9 +34,36 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
 
 → 実機録画 → Unity 取込で確認するのが入口。
 
+### アバタープレビュー（自分のモデルで動き確認）— Stage 1 完了（VRM・Mixamo FBX 実機確認済）
+- ✅ **2026-06-01 実機確認: VRM・Mixamo FBX 両方で全身＋手足の追従を確認。**
+  - Mixamo FBX のハマり所: three FBXLoader が各ボーンを**同名2重ノード(outer/inner)**で作る。
+    名前キーで inner を掴むと前腕を回しても手が別枝で追従しない→`collectBones` を深さ優先で
+    **最も浅い outer ノード採用**に修正して解消（skeleton.bones 先拾いはNG）。
+  - 末端骨(手/足/頭)は駆動せず親追従（Pose は指/つま先検出が弱く、駆動すると world 固定で
+    置いてけぼりになるため）。手首/足首の曲げは Pose 単体では出せない＝割り切り。
+- ✅ **撮影前に自分の3Dモデル(.vrm/.glb/.fbx)を読み込み、棒人間の代わりにライブ駆動**して
+      「録画前に変な動きにならないか」を予行確認できる（2026-06-01 実装）。本命は出力品質ではなく
+      **撮影前の安心感**（最終FBXは従来のアニメ専用FBX＋各自リターゲットで品質出てる）。
+  - 段階的フォールバック: VRM=規格の humanoid から**自動マップ**（ほぼ全自動）→ GLB/FBX=命名
+    ヒューリスティック(Mixamo/Unity/Rigify/汎用) → 残りは**手動バインドUI** → コア骨が揃わなければ
+    **棒人間に自動フォールバック**。アバター表示は**ON/OFFトグル**付き。
+  - 実装: `frontend/src/avatar/{boneMap,loadAvatar,mapResolver,retarget,bindUI}.ts` ＋
+    `preview3d.ts`/`main.ts`/`index.html`/`style.css`。依存 `@pixiv/three-vrm@3` 追加。
+    数理は `build_fbx.py` のFK向き合わせ＋半球連続化を TS 移植（worldLandmarks→各骨swing回転）。
+  - オフライン: vite が全依存をバンドル（CDN動的取得なし）。`npm run build` 成功・tsc クリーン。
+  - VRM 注意: `vrm.humanoid.autoUpdateHumanBones=false` にして実ボーン直接駆動の上書きを防止済み。
+  - **実機確認待ち**: 実際の VRM/GLB/FBX をブラウザで読み込んで駆動の見た目を確認（カメラ＋モデル必要）。
+    既知の割り切り: アバターの前後向きがモデル次第で鏡像になる場合あり（オービットで回避可）／
+    末端骨(手・足・頭)は回さない（rest維持）。
+
 ### 後フェーズ（任意・必要になれば）
+- ⬜ **キャラ焼き込み出力（Stage 2）**: 撮影モーションを読み込んだモデルに焼いて**キャラ入りFBX**を
+      出力する。まずFBX、出力ON/OFF選択式。共有の BoneMap（Stage1）をサーバーへ渡し、Blender が
+      モデルを取込んで焼く（`build_retarget_fbx.py` 新規・GPL隔離維持）。VRM は一時 `.glb` リネームで
+      Blender 標準 glTF インポータに通す想定（骨名一致は実装時に要検証）。
 - ⬜ **フットロック / 足滑り補正**: 水平の相対ルートモーションは実装済。接地ロック(IK的)は未対応
-- ⬜ **他DCCリターゲット対応**: Unity Humanoid は対応済。Blender系（Rokoko / Auto-Rig Pro 等）は未対応
+- ⬜ **他DCCリターゲット対応**: Unity Humanoid は対応済。Blender系（Rokoko / Auto-Rig Pro 等）は
+      上記アバタープレビューの BoneMap を流用すれば命名プロファイル出力も足しやすい
 - ⬜ **Chest ボーンの Unity マッピング**: 出力に Chest はあるが Unity 自動マップは Spine 止まり（任意）
 
 ---

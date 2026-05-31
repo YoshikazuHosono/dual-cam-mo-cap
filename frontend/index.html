@@ -35,6 +35,23 @@
           <h2>リアルタイム3Dプレビュー</h2>
           <canvas id="preview3d"></canvas>
           <p class="hint">ドラッグで回転 / ホイールでズーム</p>
+
+          <!-- 自分の3Dモデルを読み込んで、録画前に動きを予行確認する（任意） -->
+          <div class="avatar-bar">
+            <label class="avatar-file">
+              <input type="file" id="avatar-file" accept=".vrm,.glb,.gltf,.fbx" />
+              <span>👤 自分のモデルを読込（.vrm / .glb / .fbx）</span>
+            </label>
+            <label class="avatar-toggle hidden" id="avatar-toggle-wrap">
+              <input type="checkbox" id="avatar-toggle" checked /> アバター表示
+            </label>
+            <button id="avatar-clear" class="btn-mini hidden">棒人間に戻す</button>
+            <span id="avatar-status" class="hint"></span>
+          </div>
+          <details id="avatar-bind" class="avatar-bind hidden">
+            <summary>骨の手動マッピング</summary>
+            <div id="avatar-bind-body"></div>
+          </details>
         </div>
 
         <div class="controls">

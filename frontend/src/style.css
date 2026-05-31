@@ -94,6 +94,87 @@ main {
   touch-action: none;
 }
 
+/* アバター（自分のモデル）読込バー */
+.avatar-bar {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.avatar-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.avatar-file input[type="file"] {
+  max-width: 220px;
+  color: #9aa3b2;
+  font-size: 12px;
+}
+.avatar-toggle {
+  font-size: 14px;
+  white-space: nowrap;
+}
+#avatar-status {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.avatar-bind {
+  margin-top: 10px;
+  background: var(--panel);
+  border: 1px solid #2c313b;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.avatar-bind summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 700;
+}
+.bind-grid {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.bind-count {
+  margin: 6px 0;
+  font-weight: 700;
+  font-size: 13px;
+}
+.bind-count.warn {
+  color: var(--warn);
+}
+.bind-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.bind-row .bind-icon {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+.bind-row .bind-name {
+  flex: 0 0 100px;
+  color: #9aa3b2;
+}
+.bind-row select {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid #2c313b;
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+.bind-row.unmapped .bind-name {
+  color: var(--warn);
+}
+
 .controls {
   margin-top: 16px;
   display: flex;

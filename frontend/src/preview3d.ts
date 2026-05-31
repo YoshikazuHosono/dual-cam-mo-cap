@@ -5,6 +5,9 @@
 import * as THREE from "three";
 import { POSE_CONNECTIONS } from "./pose";
 import type { Landmark } from "./types";
+import { coreReady, type BoneMap } from "./avatar/boneMap";
+import type { LoadedAvatar } from "./avatar/loadAvatar";
+import { Retargeter } from "./avatar/retarget";
 
 const NUM_JOINTS = 33;
 
@@ -15,6 +18,11 @@ export class PreviewSkeleton {
   private joints: THREE.Mesh[] = [];
   private lines: THREE.LineSegments;
   private linePositions: Float32Array;
+
+  // アバター（自分のモデル）。読み込めば棒人間の代わりに表示する。
+  private avatar: LoadedAvatar | null = null;
+  private retargeter: Retargeter | null = null;
+  private avatarEnabled = true; // ON/OFFトグル。OFFなら棒人間に戻す。
 
   // 簡易オービット（ドラッグで回す）。依存を増やさず最小実装。
   private azimuth = 0.4;
@@ -110,8 +118,53 @@ export class PreviewSkeleton {
     this.camera.updateProjectionMatrix();
   }
 
+  /** アバターを差し替える（null で棒人間に戻す）。coverage 不足なら棒人間のまま。 */
+  setAvatar(avatar: LoadedAvatar | null, map: BoneMap | null): void {
+    if (this.avatar) {
+      this.scene.remove(this.avatar.root);
+      disposeObject(this.avatar.root);
+    }
+    this.avatar = avatar;
+    this.retargeter = null;
+    if (avatar && map && coreReady(map)) {
+      this.scene.add(avatar.root);
+      this.retargeter = new Retargeter(avatar, map);
+    }
+  }
+
+  /** 手動バインド変更などでモデルは保持したまま対応表だけ差し替える（モデルを破棄しない）。 */
+  updateAvatarMap(map: BoneMap): void {
+    if (!this.avatar) return;
+    this.retargeter = coreReady(map) ? new Retargeter(this.avatar, map) : null;
+  }
+
+  /** アバター表示の ON/OFF（OFFで棒人間プレビューに戻す）。 */
+  setAvatarEnabled(on: boolean): void {
+    this.avatarEnabled = on;
+  }
+
+  /** 現在アバターを描画しているか（呼び出し側のステータス表示用）。 */
+  isAvatarActive(): boolean {
+    return Boolean(this.avatarEnabled && this.retargeter && this.avatar);
+  }
+
+  private setStickVisible(on: boolean): void {
+    this.lines.visible = on;
+    if (!on) for (const m of this.joints) m.visible = false;
+  }
+
   /** worldLandmarks（x右,y下,z手前負）を受け取り、y/zを反転して立たせて表示する。 */
   update(landmarks: Landmark[]): void {
+    // アバターが有効なら棒人間の代わりにモデルを駆動する。
+    if (this.isAvatarActive() && this.avatar && this.retargeter) {
+      this.avatar.root.visible = true;
+      this.setStickVisible(false);
+      this.retargeter.apply(landmarks);
+      return;
+    }
+    if (this.avatar) this.avatar.root.visible = false;
+    this.lines.visible = true;
+
     const has = landmarks.length >= NUM_JOINTS;
     for (let i = 0; i < NUM_JOINTS; i++) {
       const m = this.joints[i];
@@ -147,4 +200,15 @@ export class PreviewSkeleton {
   render(): void {
     this.renderer.render(this.scene, this.camera);
   }
+}
+
+/** モデル差し替え時に GPU リソースを解放する（再読込でのリークを防ぐ）。 */
+function disposeObject(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    const mat = mesh.material;
+    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+    else if (mat) (mat as THREE.Material).dispose();
+  });
 }

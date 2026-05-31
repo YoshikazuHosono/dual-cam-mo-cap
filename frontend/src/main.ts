@@ -12,6 +12,10 @@ import { Recorder } from "./recorder";
 import { syncOverlaySize } from "./overlay";
 import { installGlobalHandlers, logError, logInfo } from "./log";
 import type { Landmark } from "./types";
+import { loadAvatar, CompressedModelError } from "./avatar/loadAvatar";
+import { resolveBoneMap } from "./avatar/mapResolver";
+import { buildBindPanel } from "./avatar/bindUI";
+import { coreReady, type BoneMap } from "./avatar/boneMap";
 import "./style.css";
 
 type Mode = "capture" | "editor" | "calibrate" | "guide";
@@ -41,6 +45,13 @@ class App {
   private guidePanel = $<HTMLElement>("#guide-panel");
   private previewBlock = $<HTMLElement>("#preview-block");
   private calibStatusEl = $<HTMLElement>("#calib-status");
+  private avatarFileInput = $<HTMLInputElement>("#avatar-file");
+  private avatarToggleWrap = $<HTMLElement>("#avatar-toggle-wrap");
+  private avatarToggle = $<HTMLInputElement>("#avatar-toggle");
+  private avatarClearBtn = $<HTMLButtonElement>("#avatar-clear");
+  private avatarStatusEl = $<HTMLElement>("#avatar-status");
+  private avatarBind = $<HTMLDetailsElement>("#avatar-bind");
+  private avatarBindBody = $<HTMLElement>("#avatar-bind-body");
 
   private leftTracker = new PoseTracker();
   private rightTracker = new PoseTracker();
@@ -102,6 +113,8 @@ class App {
 
     await this.setupCameras();
 
+    this.setupAvatar();
+
     this.recordBtn.addEventListener("click", () => this.onRecordClick());
     this.calibBtn.addEventListener("click", () => this.enterCalibration());
     this.guideBtn.addEventListener("click", () => this.enterGuide());
@@ -145,6 +158,76 @@ class App {
       logError("カメラのバインドに失敗", { deviceId, message: (err as Error).message });
       this.setStatus(`カメラのバインドに失敗: ${(err as Error).message}`, true);
     }
+  }
+
+  /** アバター（自分のモデル）の読込・ON/OFF・手動マッピングを配線する。 */
+  private setupAvatar(): void {
+    this.avatarFileInput.addEventListener("change", () => {
+      const file = this.avatarFileInput.files?.[0];
+      if (file) void this.onAvatarFile(file);
+    });
+    this.avatarToggle.addEventListener("change", () => {
+      this.preview.setAvatarEnabled(this.avatarToggle.checked);
+    });
+    this.avatarClearBtn.addEventListener("click", () => this.clearAvatar());
+  }
+
+  private async onAvatarFile(file: File): Promise<void> {
+    this.avatarStatusEl.textContent = "モデルを読み込み中…";
+    try {
+      const avatar = await loadAvatar(file);
+      const map = resolveBoneMap(avatar);
+      this.preview.setAvatar(avatar, map);
+      // 手動バインドパネル: 変更のたびモデルは保持したまま対応表だけ差し替える。
+      buildBindPanel(this.avatarBindBody, avatar, map, (next) => {
+        this.preview.updateAvatarMap(next);
+        this.reflectAvatarStatus(next);
+      });
+      this.avatarToggle.checked = true;
+      this.preview.setAvatarEnabled(true);
+      this.avatarToggleWrap.classList.remove("hidden");
+      this.avatarClearBtn.classList.remove("hidden");
+      this.avatarBind.classList.remove("hidden");
+      // 未対応の骨が残るなら手動マッピングを開いて気づけるようにする。
+      this.avatarBind.open = map.coverage < 1;
+      this.reflectAvatarStatus(map);
+      // 自動マップ結果をログに残す（自動マップが外れたとき bindings を見て原因追跡できる）。
+      logInfo("アバター読込", {
+        source: avatar.source,
+        boneCount: avatar.boneNames.length,
+        coverage: map.coverage,
+        bindings: map.bindings,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof CompressedModelError
+          ? err.message
+          : `モデルの読込に失敗: ${(err as Error).message}`;
+      this.avatarStatusEl.textContent = `⚠ ${msg}`;
+      logError("アバター読込失敗", { message: (err as Error).message });
+    }
+  }
+
+  /** マッピング状況をユーザーに明示（対応した骨数・フォールバックの有無）。 */
+  private reflectAvatarStatus(map: BoneMap): void {
+    const mapped = Object.values(map.bindings).filter(Boolean).length;
+    const total = Object.keys(map.bindings).length;
+    if (coreReady(map)) {
+      this.avatarStatusEl.textContent = `✅ アバター表示中（骨 ${mapped}/${total} 対応）。録画前の動き確認に使えます。`;
+    } else {
+      this.avatarStatusEl.textContent =
+        `⚠ 主要な骨が対応づきません（${mapped}/${total}）。棒人間のままです。手動マッピングで Hips/腕/脚を割り当ててください。`;
+    }
+  }
+
+  private clearAvatar(): void {
+    this.preview.setAvatar(null, null);
+    this.avatarFileInput.value = "";
+    this.avatarBindBody.innerHTML = "";
+    this.avatarToggleWrap.classList.add("hidden");
+    this.avatarClearBtn.classList.add("hidden");
+    this.avatarBind.classList.add("hidden");
+    this.avatarStatusEl.textContent = "棒人間プレビューに戻しました。";
   }
 
   private onRecordClick(): void {
