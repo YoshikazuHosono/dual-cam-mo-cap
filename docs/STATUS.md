@@ -10,7 +10,7 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
 
 - 実機キャリブ達成: 再投影誤差 **RMS = 0.344px**（目安 <1.0）。
 - 出力FBX: **T-poseバインド＋Humanoid骨名＋FK回転**（Unity Humanoid が自動マップ）。
-- 自動テスト **23本グリーン**（三角測量・One Euro・スパイク除去・キャリブ数理・スケルトン・前傾レベリング・T-pose・HTTP E2E・FBX）。
+- 自動テスト **26本グリーン**（三角測量・One Euro・スパイク除去・キャリブ数理・スケルトン・前傾レベリング・床接地・T-pose・HTTP E2E・FBX）。
 
 ---
 
@@ -48,7 +48,14 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
 - [x] ジッタ除去を **One Euro Filter 化** → `triangulate.one_euro_filter` を追加し `reconstruct_sequence` の平滑を置換
       （`fps` 引数追加）。`humanoid` 側の平滑も One Euro（二重平滑を避け軽め）。`_moving_average` は後方互換で残置。
       テスト: `test_triangulate`（ジッタ減＋ランプ追従／スパイク除去）。
-- [ ] 床推定・接地・ルートモーション安定化（leveling は**向きのみ**。接地 z=0 合わせは別途）。
+- [x] **床接地（足を z=0 に合わせる）** → **対応**。`skeleton.ground_to_floor`（各フレームの最も低い
+      足の点＝つま先/かかと/くるぶしの z の低パーセンタイルを床とみなし、全点を鉛直方向へ平行移動）を追加し、
+      `humanoid.build_tpose_fbx_document` で leveling 後に適用（`level_ground=True` と連動）。低パーセンタイルなので
+      検出の下振れスパイクを拾わず、片足を上げる歩行でも接地足を基準に床を取る。その場始点offsetは z を触らない
+      よう修正し接地基準を保存。bind T-pose も床に立つ（hips高=接地からの実測高）。テスト: `test_skeleton`
+      （接地・片足上げ無視）/ `test_humanoid`（直立で最低足が z≈0）。
+- ルートモーション: 水平(x,y)は **hips始点を原点へ寄せる相対ルートモーション**（その場始点）で実装済み。
+  足滑り補正・接地ロック（IK的なフットロック）は未対応 → 必要なら後フェーズ。
 
 ### B. キャリブレーションUX（ソロ実施を可能に）※ユーザー要望 — ✅ 実装済（2026-05-30）
 - [x] **リアルタイム検出表示**: キャリブ画面に入ると ~2.5fps（400ms throttle）で
@@ -84,7 +91,13 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
       README/CALIBRATION から相互リンク。要点: 距離2.5〜3m・間隔1m・視差50〜60°・胸〜腰の高さ・**水平**（下向き厳禁）・背面は不得手。
 - [x] **`demo_dummy_export.py` の修正**（既存バグ）。Humanoid移行(f5bb4dc)後も旧 `skeleton.build_fbx_document` を
       使っていて `rest_head` KeyError で落ちていた。本番と同じ `humanoid.build_tpose_fbx_document` に修正し E2E復旧。
-- [ ] MediaPipe モデル/wasm の**ローカル配信**（完全オフライン運用）。`frontend/src/pose.ts` のCDN URL差替。
+- [x] **MediaPipe モデル/wasm のローカル配信（完全オフライン運用）** → **対応**（2026-05-31）。
+      `frontend/scripts/vendor-mediapipe.mjs` が WASM 一式を `node_modules` から、モデル(lite .task≈5.6MB)を
+      初回のみ公式からDLして `frontend/public/mediapipe/` へ同梱。`package.json` の `prebuild`/`predev` で
+      `npm run build`/`dev` 時に自動実行。`pose.ts` は CDN/GCS 直読みをやめ `/mediapipe/wasm`・
+      `/mediapipe/models/pose_landmarker_lite.task` のローカル絶対パスに変更（FastAPI/Vite とも root 配信）。
+      同梱物は gitignore（`frontend/public/mediapipe/`）。検証: `npm run build` 成功で `dist/mediapipe/`
+      に wasm13＋モデル(lite 5.6MB)出力を確認。**起動後はネット不要**、初回ビルドのみモデルDLにネット要。
 - [ ] Chest ボーンの Unity マッピング（任意）。出力には Chest があるが Unity 自動マップは Spine 止まり。
 
 ---
@@ -105,9 +118,11 @@ python run.py           # 起動 → http://localhost:8000
 ### 優先度の目安（次にやるなら）
 1. **A の実機確認**: 前傾レベリングで直立が直立に出るか／回転モーションの破綻が減ったかを実機録画→Unity取込で確認。
    過補正（意図的な傾き演技が立ってしまう）があればトグルOFFで運用、必要なら up 推定の重みを調整。
-2. **A（床接地・ルートモーション）**: leveling は向きのみ。足を z=0 に接地させる処理は別途。
-3. **E（head ボーン追従）/ F（オフライン配信）/ E（他DCCリターゲット）**: 後フェーズ。
+2. **E（head ボーン追従）/ F（オフライン配信・Chest マッピング）/ E（他DCCリターゲット）**: 後フェーズ。
+3. **A（フットロック）**: 床接地は対応済。足滑りを消す接地ロックは必要になれば別途。
 
 > A の一次対応（前傾レベリング＋One Euro＋360°緩和）と F（カメラ設置ガイド）は 2026-05-30 に実装。
-> 検証: pytest **23本グリーン**（新規6本）／`npm run build`(tsc+vite) 通過／Blender E2E（`demo_dummy_export`）でFBX生成成功／
-> 設置図SVGをブラウザプレビューで目視。**A の精度改善の体感とキャリブのソロ撮影体験は実機UI確認待ち**。
+> **2026-05-31: A の床接地（`ground_to_floor`）を実装**（足を z=0 に接地）。pytest **25本グリーン**（新規2本）／
+> Blender E2E（`demo_dummy_export`）でFBX生成成功（21ボーン＋ベイクアニメ・再読込検証）。
+> 検証(過去分): `npm run build`(tsc+vite) 通過／設置図SVGをブラウザプレビューで目視。
+> **A の精度改善の体感（前傾・床接地）とキャリブのソロ撮影体験は実機UI確認待ち**。

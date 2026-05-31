@@ -5,11 +5,11 @@ import { FilesetResolver, PoseLandmarker } from "@mediapipe/tasks-vision";
 import type { PoseLandmarkerResult } from "@mediapipe/tasks-vision";
 import type { Landmark } from "./types";
 
-// 初回のみネット接続が必要（以降ブラウザキャッシュ）。オフライン運用したい場合は
-// これらをローカル配信に差し替える（README参照）。
-const WASM_PATH = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm";
-const MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+// WASM/モデルはローカル同梱物を使う（完全オフライン運用＝起動後ネット不要）。
+// 実体は scripts/vendor-mediapipe.mjs が public/mediapipe/ 配下に用意し、FastAPI/Vite とも
+// root 配信なので絶対パスで確実に解決できる。ファイル名は vendor スクリプトの出力と一致必須。
+const WASM_PATH = "/mediapipe/wasm";
+const MODEL_URL = "/mediapipe/models/pose_landmarker_lite.task";
 
 /** MediaPipe POSE のボーン接続（プレビュー描画用）。 */
 export const POSE_CONNECTIONS = PoseLandmarker.POSE_CONNECTIONS;
