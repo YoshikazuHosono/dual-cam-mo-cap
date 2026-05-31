@@ -14,6 +14,9 @@ node_modules/
 frontend/dist/
 *.local
 
+# MediaPipe の同梱物（ビルド時に scripts/vendor-mediapipe.mjs が生成。リポジトリには含めない）
+frontend/public/mediapipe/
+
 # ---- Runtime / generated data ----
 # キャリブレーション結果・ログ・出力FBX・一時中間ファイルはコミットしない
 server/data/

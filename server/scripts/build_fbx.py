@@ -8,7 +8,8 @@
   バインド姿勢 = 正準T-pose（humanoid.build_tpose_fbx_document が算出した rest）。
   アニメ = 各フレーム、各ボーンの世界Y軸を撮影方向に合わせるFK回転を、親→子順に
   pose_bone.matrix で設定（update で子が更新後の親を読む）→ rotation/location をキー化。
-  head ボーンは rest のまま（撮影の head→nose 方向だとお辞儀するため）。
+  head ボーンは「中立向き＝撮影中の head→nose 方向の中央値」を基準に、各フレームの
+  そこからのズレ(うなずき/首振り)だけを乗せる（中立では rest のまま＝お辞儀しない）。
 
 入力JSON: {fps, up_axis, joints, bones:[{name,parent,head_joint,tail_joint,rest_head,rest_tail}],
            frames:[{points:[[x,y,z] ... joints順]}], head_bone}
@@ -17,6 +18,7 @@
 
 import argparse
 import json
+import statistics
 import sys
 import traceback
 
@@ -64,6 +66,32 @@ def _build_armature(bones: list[dict]) -> "bpy.types.Object":
     return arm_obj
 
 
+def _median_head_dir(frames: list, jidx: dict, bones: list, head_bone: str | None):
+    """撮影全体の head→nose 方向の中央値（単位ベクトル, 世界座標）。求まらなければ None。
+
+    これを頭の「中立向き」とし、各フレームのこれからのズレ(うなずき/首振り)だけを回転として
+    乗せる。rest方向(+Z)を基準にすると中立でも頭がお辞儀してしまうため。
+    """
+    if not head_bone:
+        return None
+    hb = next((b for b in bones if b["name"] == head_bone), None)
+    if hb is None:
+        return None
+    xs, ys, zs = [], [], []
+    for fr in frames:
+        pts = fr["points"]
+        d = Vector(pts[jidx[hb["tail_joint"]]]) - Vector(pts[jidx[hb["head_joint"]]])
+        if d.length > 1e-9:
+            d.normalize()
+            xs.append(d.x)
+            ys.append(d.y)
+            zs.append(d.z)
+    if not xs:
+        return None
+    m = Vector((statistics.median(xs), statistics.median(ys), statistics.median(zs)))
+    return m.normalized() if m.length > 1e-9 else None
+
+
 def main() -> None:
     args = _parse_args()
     with open(args.input, "r", encoding="utf-8") as f:
@@ -76,6 +104,7 @@ def main() -> None:
     if not frames:
         raise ValueError("frames が空です")
     head_bone = doc.get("head_bone")
+    head_median_dir = _median_head_dir(frames, jidx, bones, head_bone)
     fps = int(round(float(doc.get("fps", 30.0)))) or 30
     up_axis = str(doc.get("up_axis", "Y"))
 
@@ -106,8 +135,9 @@ def main() -> None:
         pts = frame["points"]
         for b in bones:
             name = b["name"]
-            if name == head_bone:
-                continue  # 頭は rest 維持
+            is_head = name == head_bone
+            if is_head and head_median_dir is None:
+                continue  # 中立向きが取れない時だけ rest 維持
             pb = arm_obj.pose.bones[name]
             hp = Vector(pts[jidx[b["head_joint"]]])
             tp = Vector(pts[jidx[b["tail_joint"]]])
@@ -116,8 +146,12 @@ def main() -> None:
                 continue
             d.normalize()
             rest_q = pb.bone.matrix_local.to_quaternion()
-            rest_y = (rest_q @ Y_AXIS).normalized()
-            world_q = rest_y.rotation_difference(d) @ rest_q  # 世界Y軸を撮影方向dへ
+            if is_head:
+                # 頭は rest方向(+Z)でなく中立向き(median)からのズレだけ乗せる＝お辞儀しない
+                world_q = head_median_dir.rotation_difference(d) @ rest_q
+            else:
+                rest_y = (rest_q @ Y_AXIS).normalized()
+                world_q = rest_y.rotation_difference(d) @ rest_q  # 世界Y軸を撮影方向dへ
             loc = hp if name == "Hips" else pb.matrix.translation  # Hipsはルート移動
             pb.matrix = Matrix.Translation(loc) @ world_q.to_matrix().to_4x4()
             if child_count.get(name, 0) > 0:
@@ -133,8 +167,8 @@ def main() -> None:
             pb.keyframe_insert("rotation_quaternion", frame=sf)
             pb.keyframe_insert("location", frame=sf)
 
-    # head は rest(identity) を全フレームにキー化して固定
-    if head_bone:
+    # 中立向きが取れない場合のみ head を rest(identity) で全フレーム固定キー化
+    if head_bone and head_median_dir is None:
         hb = arm_obj.pose.bones[head_bone]
         hb.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
         hb.location = Vector((0.0, 0.0, 0.0))
