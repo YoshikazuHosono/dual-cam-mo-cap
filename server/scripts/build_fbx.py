@@ -92,6 +92,35 @@ def _median_head_dir(frames: list, jidx: dict, bones: list, head_bone: str | Non
     return m.normalized() if m.length > 1e-9 else None
 
 
+def _smoothed_head_dirs(frames: list, jidx: dict, hb: dict | None, fps: int):
+    """各フレームの head→nose 方向(単位ベクトル, 世界座標)を平滑して返す。欠損は None。
+
+    頭の向きは nose 検出がブレやすく、回転モーション中に過敏に揺れる(グワングワン)。
+    他ボーンは triangulate 側で平滑済みだが、head 方向ベクトルは未平滑だったので
+    ここで一段ローパスをかける。録画後のオフライン処理なので前後対称窓で平滑し、
+    位相遅れ(うなずきが遅れて出る)を出さない。
+    """
+    if hb is None:
+        return None
+    raw: list = []
+    for fr in frames:
+        pts = fr["points"]
+        d = Vector(pts[jidx[hb["tail_joint"]]]) - Vector(pts[jidx[hb["head_joint"]]])
+        raw.append(d.normalized() if d.length > 1e-9 else None)
+    n = len(raw)
+    half = max(1, int(round(fps / 6.0)))  # 30fps→±5フレームの対称窓
+    out: list = []
+    for i in range(n):
+        acc = Vector((0.0, 0.0, 0.0))
+        cnt = 0
+        for j in range(max(0, i - half), min(n, i + half + 1)):
+            if raw[j] is not None:
+                acc += raw[j]
+                cnt += 1
+        out.append(acc.normalized() if cnt and acc.length > 1e-9 else None)
+    return out
+
+
 def main() -> None:
     args = _parse_args()
     with open(args.input, "r", encoding="utf-8") as f:
@@ -106,6 +135,9 @@ def main() -> None:
     head_bone = doc.get("head_bone")
     head_median_dir = _median_head_dir(frames, jidx, bones, head_bone)
     fps = int(round(float(doc.get("fps", 30.0)))) or 30
+    # head 方向は nose 検出由来で揺れやすいので平滑(ローパス)した系列を使う
+    _hb = next((b for b in bones if b["name"] == head_bone), None) if head_bone else None
+    head_dirs = _smoothed_head_dirs(frames, jidx, _hb, fps)
     up_axis = str(doc.get("up_axis", "Y"))
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -141,10 +173,16 @@ def main() -> None:
             pb = arm_obj.pose.bones[name]
             hp = Vector(pts[jidx[b["head_joint"]]])
             tp = Vector(pts[jidx[b["tail_joint"]]])
-            d = tp - hp
-            if d.length < 1e-6:
-                continue
-            d.normalize()
+            if is_head:
+                # 頭は平滑済みの方向を使う(生のnose方向はグワングワン揺れる)
+                d = head_dirs[fi] if head_dirs is not None else None
+                if d is None:
+                    continue
+            else:
+                d = tp - hp
+                if d.length < 1e-6:
+                    continue
+                d.normalize()
             rest_q = pb.bone.matrix_local.to_quaternion()
             if is_head:
                 # 頭は rest方向(+Z)でなく中立向き(median)からのズレだけ乗せる＝お辞儀しない
