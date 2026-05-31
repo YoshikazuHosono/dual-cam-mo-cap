@@ -102,6 +102,19 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
       `/mediapipe/models/pose_landmarker_lite.task` のローカル絶対パスに変更（FastAPI/Vite とも root 配信）。
       同梱物は gitignore（`frontend/public/mediapipe/`）。検証: `npm run build` 成功で `dist/mediapipe/`
       に wasm13＋モデル(lite 5.6MB)出力を確認。**起動後はネット不要**、初回ビルドのみモデルDLにネット要。
+- [x] **オーバーレイ点の画面端ズレを修正**（2026-05-31）。キャリブの緑点（と撮影プレビューの骨）が
+      画面端ほどズレて表示されていた。原因は **オーバーレイ canvas の内部解像度が 320×240(4:3) 固定**で、
+      カメラ実映像(16:9想定)と縦横比が食い違い、`object-fit: cover` のトリミング量が video と canvas で
+      ズレていたこと（中央一致・端へ向かうほど発散）。`frontend/src/overlay.ts` の `syncOverlaySize` を新設し、
+      描画毎に canvas を `video.videoWidth/Height` に同期（比率が揃えば cover が両者に同一変換→端まで一致）。
+      `calibration.ts`(`drawCorners`)・`main.ts`(`drawOverlay`) 両方に適用。低解像度由来の点のガビつきも解消。
+      緑点の半径は解像度比例（`max(3, w*0.01)`）に。検証: `npx tsc --noEmit` 通過／`vite build` 成功。
+      **実機で精度向上をユーザー確認済み（端の緑点が角に乗る）**。
+- [x] **`run.py` の dist 再ビルド地雷を解消**（2026-05-31）。`ensure_frontend_built` が
+      **「dist があればビルドしない」**仕様で、フロントを編集しても `python run.py` が古い dist を配信し続け
+      「変えたのに反映されない」が起きていた（緑点サイズ調整時に発覚）。`--rebuild` フラグを追加し
+      `ensure_frontend_built(force=...)` で既存distでも明示的に作り直せるように。**今後フロント編集後は
+      `python run.py --rebuild` → ブラウザ Ctrl+Shift+R**（dist はディスク配信なのでサーバー再起動は不要）。
 - [ ] Chest ボーンの Unity マッピング（任意）。出力には Chest があるが Unity 自動マップは Spine 止まり。
 
 ---

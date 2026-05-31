@@ -9,6 +9,7 @@ import { Editor } from "./editor";
 import { POSE_CONNECTIONS, PoseTracker, resultToLandmarks } from "./pose";
 import { PreviewSkeleton } from "./preview3d";
 import { Recorder } from "./recorder";
+import { syncOverlaySize } from "./overlay";
 import { installGlobalHandlers, logError, logInfo } from "./log";
 import type { Landmark } from "./types";
 import "./style.css";
@@ -212,7 +213,7 @@ class App {
   ): Landmark[] {
     const result = tracker.detect(video, t);
     const lm = resultToLandmarks(result);
-    this.drawOverlay(overlay, lm);
+    this.drawOverlay(overlay, video, lm);
 
     if (isLeft && result && result.worldLandmarks.length > 0) {
       const world: Landmark[] = result.worldLandmarks[0].map((l) => ({
@@ -226,9 +227,11 @@ class App {
     return lm;
   }
 
-  private drawOverlay(canvas: HTMLCanvasElement, lm: Landmark[]): void {
+  private drawOverlay(canvas: HTMLCanvasElement, video: HTMLVideoElement, lm: Landmark[]): void {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    // 動画と同じ実解像度に揃えてから描く（端での点ズレ防止。詳細は overlay.ts）。
+    syncOverlaySize(canvas, video);
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);

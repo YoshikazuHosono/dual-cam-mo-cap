@@ -5,6 +5,7 @@
   python run.py --setup     # 初回: .venv作成・Python依存導入・フロントをビルド
   python run.py             # 起動: ブラウザで http://localhost:8000 を開いて使う
   python run.py --dev       # 起動(自動リロード)。フロントは別途 `npm run dev` 推奨
+  python run.py --rebuild   # フロントを編集したとき: 既存distを作り直してから起動
   python run.py --port 9000 # ポート変更
 
 仕組み:
@@ -75,10 +76,14 @@ def ensure_in_venv(argv: list[str]) -> None:
         sys.exit(subprocess.call([str(vpy), str(ROOT / "run.py"), *argv], env=env))
 
 
-def ensure_frontend_built() -> None:
-    """frontend/dist が無ければビルドを試みる。"""
+def ensure_frontend_built(force: bool = False) -> None:
+    """frontend/dist が無ければビルドを試みる。force=True なら既存distでも再ビルド。
+
+    force は `--rebuild` 用。フロントを編集したのに dist が古いままだと変更が反映されない
+    （配信は dist を見るため）ので、明示フラグで作り直せるようにしている。
+    """
     dist = FRONTEND_DIR / "dist"
-    if dist.exists():
+    if dist.exists() and not force:
         return
     npm = shutil.which("npm")
     if not npm:
@@ -113,6 +118,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=int(os.environ.get("DUALCAM_PORT", "8000")))
     ap.add_argument("--dev", action="store_true", help="uvicorn 自動リロード")
     ap.add_argument("--no-build", action="store_true", help="フロントの自動ビルドをしない")
+    ap.add_argument("--rebuild", action="store_true", help="既存distでもフロントを再ビルドしてから起動")
     args, _ = ap.parse_known_args()
 
     if args.setup:
@@ -124,7 +130,7 @@ def main() -> None:
     ensure_in_venv(passthrough)
 
     if not args.no_build:
-        ensure_frontend_built()
+        ensure_frontend_built(force=args.rebuild)
     launch(args.port, args.dev)
 
 

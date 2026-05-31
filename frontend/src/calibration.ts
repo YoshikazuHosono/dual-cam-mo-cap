@@ -10,6 +10,7 @@
 
 import { calibrateDetect, calibrateRun } from "./api";
 import { logError, logInfo } from "./log";
+import { syncOverlaySize } from "./overlay";
 
 const MIN_PAIRS = 8; // これ以上で「キャリブ実行」が押せる
 const TARGET_PAIRS = 20; // 自動撮影はこの枚数で自動停止（15〜20でRMSはほぼ頭打ち。上限ではなく止め時の目安）
@@ -157,8 +158,8 @@ export class Calibrator {
       const cols = Number(this.cols.value);
       const rows = Number(this.rows.value);
       const det = await calibrateDetect(lb, rb, cols, rows);
-      this.drawCorners(this.refs.leftOverlay, det.corners_left, det.found_left);
-      this.drawCorners(this.refs.rightOverlay, det.corners_right, det.found_right);
+      this.drawCorners(this.refs.leftOverlay, this.refs.leftVideo, det.corners_left, det.found_left);
+      this.drawCorners(this.refs.rightOverlay, this.refs.rightVideo, det.corners_right, det.found_right);
       this.lastBothGreen = det.found_left && det.found_right;
       if (this.lastBothGreen) {
         this.latestLeft = lb;
@@ -322,16 +323,25 @@ export class Calibrator {
     overlay.getContext("2d")?.clearRect(0, 0, overlay.width, overlay.height);
   }
 
-  private drawCorners(overlay: HTMLCanvasElement, corners: number[][], ok: boolean): void {
+  private drawCorners(
+    overlay: HTMLCanvasElement,
+    video: HTMLVideoElement,
+    corners: number[][],
+    ok: boolean,
+  ): void {
     const ctx = overlay.getContext("2d");
     if (!ctx) return;
+    // 動画と同じ実解像度に揃えてから描く（端での緑点ズレ防止。詳細は overlay.ts）。
+    syncOverlaySize(overlay, video);
     const w = overlay.width;
     const h = overlay.height;
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = ok ? "#7CFC00" : "#ff5252";
+    // 点の半径は解像度に比例（実解像度に同期したぶん固定pxだと小さく見えるため）。
+    const r = Math.max(3, w * 0.01);
     for (const [x, y] of corners) {
       ctx.beginPath();
-      ctx.arc(x * w, y * h, 3, 0, Math.PI * 2);
+      ctx.arc(x * w, y * h, r, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -349,8 +359,8 @@ export class Calibrator {
       const cols = Number(this.cols.value);
       const rows = Number(this.rows.value);
       const det = await calibrateDetect(lb, rb, cols, rows);
-      this.drawCorners(this.refs.leftOverlay, det.corners_left, det.found_left);
-      this.drawCorners(this.refs.rightOverlay, det.corners_right, det.found_right);
+      this.drawCorners(this.refs.leftOverlay, this.refs.leftVideo, det.corners_left, det.found_left);
+      this.drawCorners(this.refs.rightOverlay, this.refs.rightVideo, det.corners_right, det.found_right);
       if (det.found_left && det.found_right) {
         this.leftBlobs.push(lb);
         this.rightBlobs.push(rb);
