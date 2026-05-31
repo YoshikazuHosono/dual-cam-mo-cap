@@ -222,6 +222,47 @@ def level_to_upright(
     return points @ rot.T
 
 
+def ground_to_floor(
+    points_world: NDArray[np.float64],
+    joint_names: list[str],
+    *,
+    contact_percentile: float = 10.0,
+) -> NDArray[np.float64]:
+    """足が床(z=0)に接地するよう全点(T,J,3)を鉛直方向へ平行移動する。
+
+    前提: すでに level_to_upright で上方向が +Z に立っていること。床の高さは
+    「各フレームで最も低い足の点の z」の低パーセンタイル値とする。
+    - 最小ではなく低パーセンタイルにするのは、検出ノイズの下振れスパイクを拾わないため。
+    - 片足を上げるフレームは per-frame 最小が高く出るので、低パーセンタイルが自然と
+      「接地している瞬間の足の高さ」＝床に一致する（ジャンプ中心の動きでは床が下がる）。
+
+    水平(x,y)には触らない剛体平行移動なので関節間距離・ルートモーションは保存される。
+    足関節が無い場合は入力をそのまま返す。
+    """
+    points = np.asarray(points_world, dtype=np.float64)
+    if points.ndim != 3:
+        return points
+    idx = {n: i for i, n in enumerate(joint_names)}
+    # 接地判定に使う足の点（つま先・かかと・くるぶし）。低いものほど床に近い。
+    candidates = (
+        "left_foot_index",
+        "right_foot_index",
+        "left_heel",
+        "right_heel",
+        "left_ankle",
+        "right_ankle",
+    )
+    cols = [idx[c] for c in candidates if c in idx]
+    if not cols:
+        return points
+    foot_z = points[:, cols, 2]  # (T,k)
+    per_frame_min = foot_z.min(axis=1)  # 各フレームで最も低い足の高さ
+    floor = float(np.percentile(per_frame_min, contact_percentile))
+    out = points.copy()
+    out[..., 2] -= floor
+    return out
+
+
 def build_fbx_document(
     points_3d: NDArray[np.float64],
     fps: float,

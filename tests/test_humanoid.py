@@ -111,3 +111,43 @@ def test_level_ground_corrects_forward_tilt() -> None:
     assert on_z > 0.99, f"補正ONで体軸が鉛直に戻っていない (z={on_z})"
     assert off_z < 0.99, f"補正OFFなのに傾きが消えている (z={off_z})"
     assert abs(off_y) > 0.1, f"補正OFFで前傾(Y成分)が出ていない (y={off_y})"
+
+
+def _camera_standing_with_feet(num_frames: int = 8) -> np.ndarray:
+    """足先・かかとまで埋めた直立ポーズ (T,33,3)。カメラ座標(y下)。接地検証用。"""
+    cam = np.zeros((num_frames, 33, 3))
+    cam[:] = np.array([0.0, 0.0, 2.5])
+    pose = {
+        0: [0.0, -0.78, 2.5],  # nose
+        7: [-0.07, -0.72, 2.5],  # left_ear
+        8: [0.07, -0.72, 2.5],  # right_ear
+        11: [-0.18, -0.5, 2.5],  # left_shoulder
+        12: [0.18, -0.5, 2.5],  # right_shoulder
+        23: [-0.12, 0.0, 2.5],  # left_hip
+        24: [0.12, 0.0, 2.5],  # right_hip
+        25: [-0.11, 0.42, 2.5],  # left_knee
+        26: [0.11, 0.42, 2.5],  # right_knee
+        27: [-0.1, 0.85, 2.5],  # left_ankle
+        28: [0.1, 0.85, 2.5],  # right_ankle
+        29: [-0.1, 0.88, 2.45],  # left_heel（y最大＝最も低い＝接地点）
+        30: [0.1, 0.88, 2.45],  # right_heel
+        31: [-0.1, 0.85, 2.62],  # left_foot_index
+        32: [0.1, 0.85, 2.62],  # right_foot_index
+    }
+    for i, p in pose.items():
+        cam[:, i] = p
+    return cam
+
+
+def test_feet_grounded_to_floor() -> None:
+    """level_ground=True のとき、出力フレームで最も低い足が床(z≈0)に接地する。"""
+    doc = build_tpose_fbx_document(_camera_standing_with_feet(), fps=30.0, level_ground=True)
+
+    names = doc["joints"]
+    cols = [names.index(j) for j in ("left_heel", "right_heel", "left_foot_index", "right_foot_index")]
+    mid = np.array(doc["frames"][len(doc["frames"]) // 2]["points"])
+    lowest_foot_z = float(mid[cols, 2].min())
+    # 直立なので接地点はほぼ床。数cm以内に収まっていること。
+    assert abs(lowest_foot_z) < 0.02, f"足が床に接地していない (z={lowest_foot_z})"
+    # 体は床より上（hips が正の高さ）。
+    assert mid[names.index("hips")][2] > 0.3

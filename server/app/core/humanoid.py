@@ -18,6 +18,7 @@ from .skeleton import (
     ALL_JOINT_NAMES,
     camera_to_blender_world,
     estimate_up_vector,
+    ground_to_floor,
     level_to_upright,
     synthesize_joints,
 )
@@ -86,6 +87,10 @@ def build_tpose_fbx_document(
     if level_ground:
         world = level_to_upright(world, estimate_up_vector(world, ALL_JOINT_NAMES))
     world = _smooth_positions(world, smoothing_window, fps)
+    # 足を床(z=0)へ接地させる。leveling で +Z が鉛直になった後に行う必要があるので
+    # level_ground と連動させる（向きを直さないまま床合わせしても無意味なため）。
+    if level_ground:
+        world = ground_to_floor(world, ALL_JOINT_NAMES)
     t_len = world.shape[0]
     jidx = {n: i for i, n in enumerate(ALL_JOINT_NAMES)}
 
@@ -129,8 +134,10 @@ def build_tpose_fbx_document(
             rest[h] = rest["hips"]
         rest[t] = rest[h] + cdir[bn] * blen[bn]
 
-    # hips始点が rest["hips"] に来るよう全関節を平行移動（相対ルートモーション・その場始点）
+    # 水平(x,y)は hips始点を原点へ寄せる（相対ルートモーション・その場始点）。
+    # 鉛直(z)は ground_to_floor で合わせた接地基準を壊さないよう触らない。
     offset = rest["hips"] - jp("hips")[0]
+    offset[2] = 0.0
     world_off = world + offset
 
     bones = [

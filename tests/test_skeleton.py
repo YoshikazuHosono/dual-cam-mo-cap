@@ -10,6 +10,7 @@ from app.core.skeleton import (
     build_fbx_document,
     camera_to_blender_world,
     estimate_up_vector,
+    ground_to_floor,
     level_to_upright,
     synthesize_joints,
 )
@@ -112,3 +113,36 @@ def test_build_fbx_document_structure() -> None:
     roots = [b for b in doc["bones"] if b["parent"] is None]
     assert len(roots) == 1 and roots[0]["name"] == "hips"
     assert len(BONES) == len(doc["bones"])
+
+
+def test_ground_to_floor_puts_feet_at_zero() -> None:
+    """足が床より上に浮いた点群を接地させると、最も低い足が z≈0 に来る。"""
+    names = ALL_JOINT_NAMES
+    idx = {n: i for i, n in enumerate(names)}
+    pts = np.zeros((8, len(names), 3))
+    # 足の点（くるぶし・かかと・つま先）を一律 0.5 に置く＝床が 0.5 にある状態
+    foot = ("left_ankle", "right_ankle", "left_heel", "right_heel", "left_foot_index", "right_foot_index")
+    for t in range(8):
+        pts[t, idx["hips"]] = [0, 0, 1.5]  # 全体が床(0.5)より上に浮いている
+        for f in foot:
+            pts[t, idx[f]] = [0.1, 0, 0.5]
+    grounded = ground_to_floor(pts, names)
+    # 接地後、足は z≈0、hips は 0.5 ぶん下がって 1.0（水平移動なし）
+    np.testing.assert_allclose(grounded[3, idx["left_foot_index"]][2], 0.0, atol=1e-9)
+    np.testing.assert_allclose(grounded[3, idx["hips"]][2], 1.0, atol=1e-9)
+    np.testing.assert_allclose(grounded[..., :2], pts[..., :2])  # x,y は不変
+
+
+def test_ground_to_floor_ignores_lifted_foot() -> None:
+    """片足を上げているフレームがあっても、接地足を基準に床を取る（浮かせない）。"""
+    names = ALL_JOINT_NAMES
+    idx = {n: i for i, n in enumerate(names)}
+    pts = np.zeros((10, len(names), 3))
+    for t in range(10):
+        pts[t, idx["left_foot_index"]] = [0.1, 0, 0.0]  # 左は常に接地
+        # 右足は歩行で上下（0.0〜0.3）。接地基準は左の 0.0 であるべき
+        pts[t, idx["right_foot_index"]] = [-0.1, 0, 0.3 * (t % 2)]
+    grounded = ground_to_floor(pts, names)
+    # 接地している左足が床(0)に保たれ、持ち上げた瞬間も床へ落とし込まれない
+    assert grounded[:, idx["left_foot_index"], 2].max() < 1e-6
+    assert grounded[:, idx["right_foot_index"], 2].max() > 0.2
