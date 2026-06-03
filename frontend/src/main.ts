@@ -61,6 +61,10 @@ class App {
   private calibrator: Calibrator;
   private cameras: CameraDevice[] = [];
 
+  // キャラ焼き込み(Stage2)用: 読み込んだモデルの File と現在の BoneMap を保持し、編集画面へ渡す。
+  private avatarFile: File | null = null;
+  private avatarMap: BoneMap | null = null;
+
   constructor() {
     this.preview = new PreviewSkeleton($<HTMLCanvasElement>("#preview3d"));
     this.editor = new Editor(this.editorSection, { onBack: () => this.showCapture() });
@@ -178,8 +182,12 @@ class App {
       const avatar = await loadAvatar(file);
       const map = resolveBoneMap(avatar);
       this.preview.setAvatar(avatar, map);
+      // 焼き込み(Stage2)で編集画面へ渡せるよう File と対応表を保持する。
+      this.avatarFile = file;
+      this.avatarMap = map;
       // 手動バインドパネル: 変更のたびモデルは保持したまま対応表だけ差し替える。
       buildBindPanel(this.avatarBindBody, avatar, map, (next) => {
+        this.avatarMap = next;
         this.preview.updateAvatarMap(next);
         this.reflectAvatarStatus(next);
       });
@@ -222,6 +230,8 @@ class App {
 
   private clearAvatar(): void {
     this.preview.setAvatar(null, null);
+    this.avatarFile = null;
+    this.avatarMap = null;
     this.avatarFileInput.value = "";
     this.avatarBindBody.innerHTML = "";
     this.avatarToggleWrap.classList.add("hidden");
@@ -251,7 +261,12 @@ class App {
         return;
       }
       this.showEditor();
-      this.editor.show(clip);
+      // coreReady なアバターが読込済みなら、編集画面で「キャラ焼き込みFBX」を選べるよう渡す。
+      const avatarCtx =
+        this.avatarFile && this.avatarMap && coreReady(this.avatarMap)
+          ? { file: this.avatarFile, map: this.avatarMap }
+          : null;
+      this.editor.show(clip, avatarCtx);
     }
   }
 

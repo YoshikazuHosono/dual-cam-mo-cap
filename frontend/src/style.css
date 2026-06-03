@@ -320,6 +320,19 @@ button:disabled {
   border-radius: 6px;
   padding: 4px 6px;
 }
+/* キャラ焼き込み(Stage2)の選択。アバター読込済みのときだけ表示する。 */
+.bake-opt {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  margin: 6px 0 2px;
+}
+.bake-opt input {
+  margin-right: 6px;
+}
+.bake-hint {
+  margin: 0 0 12px;
+}
 .btn-row {
   display: flex;
   gap: 12px;

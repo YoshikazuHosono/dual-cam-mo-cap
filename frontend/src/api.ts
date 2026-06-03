@@ -7,6 +7,7 @@ import type {
   ReconstructResponse,
   RecordedClip,
 } from "./types";
+import type { BoneMap } from "./avatar/boneMap";
 
 async function postJson<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(path, {
@@ -46,6 +47,31 @@ export async function exportFbx(
   if (!res.ok) {
     const detail = await res.text();
     throw new Error(`/export/fbx が失敗 (${res.status}): ${detail}`);
+  }
+  return await res.blob();
+}
+
+/**
+ * 撮影モーションを利用者のモデルに焼き込んだキャラ入りFBX（Stage 2）。
+ * モデルファイル＋動き・骨対応(BoneMap)を multipart で送り、FBX を Blob で受け取る。
+ */
+export async function exportRetargetFbx(
+  fps: number,
+  frames: Point3DFrame[],
+  options: ExportOptions,
+  boneMap: BoneMap,
+  model: File,
+): Promise<Blob> {
+  const fd = new FormData();
+  fd.append("model", model, model.name);
+  fd.append(
+    "payload",
+    JSON.stringify({ fps, frames, options, bone_map: boneMap.bindings }),
+  );
+  const res = await fetch("/export/retarget_fbx", { method: "POST", body: fd });
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`/export/retarget_fbx が失敗 (${res.status}): ${detail}`);
   }
   return await res.blob();
 }

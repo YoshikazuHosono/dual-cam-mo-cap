@@ -13,7 +13,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import tempfile
+from pathlib import Path
 from uuid import uuid4
 
 import cv2
@@ -161,6 +164,98 @@ def export_fbx(req: ExportFbxRequest) -> FileResponse:
     log.info("export/fbx: 成功 %s (%d bytes)", out_path.name, out_path.stat().st_size)
     return FileResponse(
         out_path, media_type="application/octet-stream", filename="dualcam_mocap.fbx"
+    )
+
+
+# VRM は glTF(glb) なので Blender 標準 glTF インポータで読める。拡張子→インポータ種別の対応。
+_MODEL_KIND = {"glb": "gltf", "gltf": "gltf", "vrm": "gltf", "fbx": "fbx"}
+# Blender の glTF インポータは拡張子で形式を判定するので、VRM は .glb として渡す。
+_TEMP_EXT = {"glb": ".glb", "gltf": ".gltf", "vrm": ".glb", "fbx": ".fbx"}
+
+
+@app.post("/export/retarget_fbx")
+async def export_retarget_fbx(
+    model: UploadFile = File(...),
+    payload: str = Form(...),
+) -> FileResponse:
+    """撮影モーションを利用者のモデルに焼き込んだキャラ入りFBXを生成する（Stage 2）。
+
+    multipart/form-data:
+      - model: 利用者の3Dモデル(.glb/.gltf/.vrm/.fbx)。
+      - payload: JSON {fps, frames:[{t,points}], options:{scale,up_axis,fps,level_ground},
+                       bone_map:{人体骨名: モデル骨名|null}}
+
+    動きの数理は /export/fbx と同じ build_tpose_fbx_document を再利用し（前傾レベリング・
+    床接地・One Euro 平滑を共通化）、Blender 側でモデル骨へ焼き込む。`import bpy` はしない。
+    """
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail=f"payload が不正なJSONです: {exc}") from exc
+
+    frames = data.get("frames") or []
+    bone_map = data.get("bone_map") or {}
+    if not frames:
+        raise HTTPException(status_code=400, detail="frames が空です")
+    if not any(bone_map.values()):
+        raise HTTPException(status_code=400, detail="bone_map が空です（モデルの骨対応がありません）")
+
+    pts = np.array([f["points"] for f in frames], dtype=np.float64)  # (T, J, 3)
+    if pts.ndim != 3 or pts.shape[1] < 33:
+        raise HTTPException(
+            status_code=400, detail=f"各フレームは33点必要です（受信: {pts.shape}）"
+        )
+
+    opts = data.get("options") or {}
+    fps = float(opts.get("fps") or data.get("fps") or 30.0)
+    scale = float(opts.get("scale", 1.0))
+    up_axis = str(opts.get("up_axis", "Y"))
+    level_ground = bool(opts.get("level_ground", True))
+
+    ext = (model.filename or "").rsplit(".", 1)[-1].lower()
+    kind = _MODEL_KIND.get(ext)
+    if kind is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"未対応のモデル形式です(.{ext})。.glb / .gltf / .vrm / .fbx に対応しています。",
+        )
+
+    doc = humanoid.build_tpose_fbx_document(
+        pts[:, :33], fps, scale=scale, level_ground=level_ground
+    )
+    doc["up_axis"] = up_axis
+    doc["bone_map"] = bone_map
+
+    # アップロードされたモデルを一時ファイルへ（VRM は .glb として保存し標準glTFで読ませる）。
+    with tempfile.TemporaryDirectory(prefix="dualcam_model_") as tmpdir:
+        model_path = Path(tmpdir) / f"model{_TEMP_EXT[ext]}"
+        model_path.write_bytes(await model.read())
+
+        out_path = config.output_dir() / f"mocap_char_{uuid4().hex[:8]}.fbx"
+        mapped = sum(1 for v in bone_map.values() if v)
+        log.info(
+            "export/retarget_fbx: frames=%d fps=%.1f model=%s(%s) mapped=%d -> %s",
+            pts.shape[0],
+            fps,
+            model.filename,
+            kind,
+            mapped,
+            out_path.name,
+        )
+        try:
+            blender.run_build_retarget_fbx(doc, model_path, kind, out_path)
+        except FileNotFoundError as exc:
+            log.error("export/retarget_fbx: Blender 未検出 - %s", exc)
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            log.exception("export/retarget_fbx: Blender 実行に失敗")
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    log.info(
+        "export/retarget_fbx: 成功 %s (%d bytes)", out_path.name, out_path.stat().st_size
+    )
+    return FileResponse(
+        out_path, media_type="application/octet-stream", filename="dualcam_character.fbx"
     )
 
 

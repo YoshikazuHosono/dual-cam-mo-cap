@@ -1,14 +1,21 @@
 // 編集画面（手順7）：先頭・終端のトリミングのみ。完了でFBX書き出し（手順8）。
 // スコープは「開始/終了フレームの2点指定」に限定。凝った編集は入れない。
 
-import { downloadBlob, exportFbx, reconstruct } from "./api";
+import { downloadBlob, exportFbx, exportRetargetFbx, reconstruct } from "./api";
 import { logError, logInfo } from "./log";
 import { POSE_CONNECTIONS } from "./pose";
 import type { RecordedClip, UpAxis } from "./types";
+import type { BoneMap } from "./avatar/boneMap";
 import { APP_VERSION } from "./version";
 
 export interface EditorCallbacks {
   onBack: () => void;
+}
+
+/** 編集画面に持ち込むアバター（キャラ焼き込み出力 Stage2 用）。coreReady なときだけ渡される。 */
+export interface AvatarBakeContext {
+  file: File; // 利用者が読み込んだ元モデル（サーバーへ送って Blender で焼く）
+  map: BoneMap; // 人体骨→モデル骨の対応表
 }
 
 export class Editor {
@@ -26,6 +33,11 @@ export class Editor {
   private exportBtn!: HTMLButtonElement;
   private filenameInput!: HTMLInputElement;
   private playBtn!: HTMLButtonElement;
+  private bakeWrap!: HTMLElement;
+  private bakeInput!: HTMLInputElement;
+
+  // キャラ焼き込み(Stage2): 撮影画面でアバターを読込済みなら、ここでモデルへ焼ける。
+  private avatar: AvatarBakeContext | null = null;
 
   // 再生（手順7プレビュー）: 選択範囲を fps に沿って自動スクラブする。
   private playing = false;
@@ -69,6 +81,10 @@ export class Editor {
           <input type="checkbox" class="opt-level" checked /> 床の傾きを自動補正
         </label>
       </div>
+      <label class="bake-opt hidden" title="撮影前に読み込んだ自分のモデルに、今のモーションを焼き込んで出力します。">
+        <input type="checkbox" class="opt-bake" /> 自分のモデルに焼き込んで出力する（キャラ入りFBX）
+      </label>
+      <p class="bake-hint hint hidden">※ メッシュ＋スケルトン入りの大きめFBXになります。手首/足首の細かい曲げは入りません。</p>
       <div class="trim-row">
         <label>ファイル名</label>
         <input type="text" class="opt-filename" placeholder="(自動生成)" />
@@ -92,6 +108,12 @@ export class Editor {
     this.exportBtn = this.root.querySelector(".btn-export")!;
     this.filenameInput = this.root.querySelector(".opt-filename")!;
     this.playBtn = this.root.querySelector(".btn-play")!;
+    this.bakeWrap = this.root.querySelector(".bake-opt")!;
+    this.bakeInput = this.root.querySelector(".opt-bake")!;
+    // 焼き込みの ON/OFF で既定ファイル名のプレースホルダを切り替える（character ↔ mocap）。
+    this.bakeInput.addEventListener("change", () => {
+      this.filenameInput.placeholder = this.defaultFilename();
+    });
 
     // 手動でスクラブ/トリミングを動かしたら再生は止める（ユーザー操作優先）。
     this.scrub.addEventListener("input", () => {
@@ -114,9 +136,14 @@ export class Editor {
     this.exportBtn.addEventListener("click", () => void this.doExport());
   }
 
-  show(clip: RecordedClip): void {
+  show(clip: RecordedClip, avatar: AvatarBakeContext | null = null): void {
     this.stopPlay();
     this.clip = clip;
+    // 焼き込み(Stage2)はアバター読込済みのときだけ選べる。未読込なら隠して常にOFF。
+    this.avatar = avatar;
+    this.bakeInput.checked = false;
+    this.bakeWrap.classList.toggle("hidden", !avatar);
+    (this.root.querySelector(".bake-hint") as HTMLElement).classList.toggle("hidden", !avatar);
     const last = Math.max(0, clip.left.length - 1);
     for (const el of [this.scrub, this.startInput, this.endInput]) {
       el.min = "0";
@@ -181,13 +208,14 @@ export class Editor {
     return String(n).padStart(2, "0");
   }
 
-  /** 出力FBXの既定ファイル名: dualcam_mocap_v<version>_<YYYYMMDD-HHMM>.fbx */
+  /** 出力FBXの既定ファイル名: dualcam_<mocap|character>_v<version>_<YYYYMMDD-HHMM>.fbx */
   private defaultFilename(): string {
     const d = new Date();
     const ts =
       `${d.getFullYear()}${this.pad2(d.getMonth() + 1)}${this.pad2(d.getDate())}` +
       `-${this.pad2(d.getHours())}${this.pad2(d.getMinutes())}`;
-    return `dualcam_mocap_v${APP_VERSION}_${ts}.fbx`;
+    const kind = this.bakeInput?.checked ? "character" : "mocap";
+    return `dualcam_${kind}_v${APP_VERSION}_${ts}.fbx`;
   }
 
   /** 入力欄が空なら自動生成名、入力があればそれを採用（不正文字除去＋.fbx補完）。 */
@@ -277,18 +305,36 @@ export class Editor {
       this.status.textContent = "三角測量で3D復元中…";
       const recon = await reconstruct(clip);
 
-      this.status.textContent = "Blender で FBX 生成中…（数秒）";
       const options = {
         scale: Number(this.scaleInput.value) || 1.0,
         up_axis: this.axisSelect.value as UpAxis,
         fps: recon.fps,
         level_ground: this.levelInput.checked,
       };
-      const blob = await exportFbx(recon.fps, recon.frames, options);
+      const baking = this.bakeInput.checked && this.avatar;
+      let blob: Blob;
+      if (baking && this.avatar) {
+        this.status.textContent = "Blender でモデルに焼き込み中…（モデルにより数十秒）";
+        blob = await exportRetargetFbx(
+          recon.fps,
+          recon.frames,
+          options,
+          this.avatar.map,
+          this.avatar.file,
+        );
+      } else {
+        this.status.textContent = "Blender で FBX 生成中…（数秒）";
+        blob = await exportFbx(recon.fps, recon.frames, options);
+      }
       const filename = this.resolveFilename();
       downloadBlob(blob, filename);
       this.status.textContent = `完了！ ${filename} をダウンロードしました。`;
-      logInfo("export 完了", { frames: recon.frames.length, fps: recon.fps, filename });
+      logInfo("export 完了", {
+        frames: recon.frames.length,
+        fps: recon.fps,
+        filename,
+        baked: Boolean(baking),
+      });
     } catch (err) {
       this.status.textContent = `エラー: ${(err as Error).message}`;
       logError("export 失敗", { message: (err as Error).message });

@@ -3,7 +3,7 @@
 このファイルは「次に何をやるか」を一覧する作業用メモ。
 完了済みの実装詳細は git 履歴を参照（コア・E2E・オフライン化・精度の土台は実装/検証済み）。
 
-最終更新: 2026-05-31
+最終更新: 2026-06-01
 
 ## サマリ（現状）
 
@@ -13,7 +13,7 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
 
 - 実機キャリブ達成: 再投影誤差 **RMS = 0.344px**（目安 <1.0）。
 - 出力FBX: **T-poseバインド＋Humanoid骨名＋FK回転**（Unity Humanoid が自動マップ）。
-- 自動テスト **26本グリーン**（三角測量・One Euro・スパイク除去・キャリブ数理・スケルトン・前傾レベリング・床接地・T-pose・HTTP E2E・FBX）。
+- 自動テスト **32本グリーン**（三角測量・One Euro・スパイク除去・キャリブ数理・スケルトン・前傾レベリング・床接地・T-pose・HTTP E2E・FBX・キャラ焼き込み）。
 - 精度の土台（前傾レベリング／One Euro／360°緩和／床接地／head追従）・キャリブUX・プレビューUX・出力ファイルUX・オフライン化・カメラ設置ガイドは実装済み。
 - **2026-05-31 実機確認: 前傾レベリング・床接地・キャリブのソロ撮影体験は OK。** 残るは回転モーション時の頭の暴れ（下記）。
 
@@ -56,11 +56,28 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
     既知の割り切り: アバターの前後向きがモデル次第で鏡像になる場合あり（オービットで回避可）／
     末端骨(手・足・頭)は回さない（rest維持）。
 
-### 後フェーズ（任意・必要になれば）
-- ⬜ **キャラ焼き込み出力（Stage 2）**: 撮影モーションを読み込んだモデルに焼いて**キャラ入りFBX**を
-      出力する。まずFBX、出力ON/OFF選択式。共有の BoneMap（Stage1）をサーバーへ渡し、Blender が
-      モデルを取込んで焼く（`build_retarget_fbx.py` 新規・GPL隔離維持）。VRM は一時 `.glb` リネームで
-      Blender 標準 glTF インポータに通す想定（骨名一致は実装時に要検証）。
+### キャラ焼き込み出力（Stage 2）— 実装完了・Blender E2E グリーン（実モデル実機確認待ち）
+- ✅ **2026-06-01 実装**: 撮影モーションを読み込んだモデルに焼いて**キャラ入りFBX**を出力。
+      編集画面に「自分のモデルに焼き込んで出力する（キャラ入りFBX）」ON/OFFを追加（撮影画面で
+      アバター読込済み＝coreReady のときだけ表示）。出力ファイル名は `dualcam_character_...`。
+  - 経路: 撮影画面で読んだ **File＋BoneMap** を編集画面へ持ち越し → `POST /export/retarget_fbx`
+    （multipart: model + payload JSON{fps,frames,options,bone_map}）→ 動きは `/export/fbx` と
+    **同じ `build_tpose_fbx_document` を再利用**（前傾レベリング・床接地・One Euro 共通化）→
+    `scripts/build_retarget_fbx.py`（新規・**GPL隔離維持**, `import bpy` はこのサブプロセスだけ）が
+    モデルを取込んで骨へ焼く。VRM は一時 `.glb` リネームで Blender 標準 glTF インポータに通す。
+  - 数理は Stage1 のライブ転写（`frontend/src/avatar/retarget.ts`）を Blender に移植：
+    駆動は「子骨もマップ済みの骨」14本前後、**末端骨(手/足/頭)は駆動せず親追従(FK)**、
+    rest方向→撮影方向の最小回転(swing)＋半球連続化。v1 は **in-place（ルート移動なし）**で
+    ライブプレビューの承認挙動と一致。
+  - 骨名は **完全一致→正規化フォールバック**（mixamorig 接頭辞/記号差を吸収。`resolve_bone_bindings`）。
+  - テスト: `tests/test_retarget_export.py`（純粋関数の単体＋**Blender 必須の自己完結E2E**
+    ＝自前の `/export/fbx` 出力を「モデル」に identity マップで焼く）。実機で
+    `driven_bones=14 frames=20 keyframes=280`・124KB の mesh+armature+anim FBX 生成を確認。pytest 32本緑。
+  - **実機確認待ち**: 実際の VRM/GLB/Mixamo FBX を読み込み、焼き込みFBXを Unity/Blender で開いて
+    キャラがモーションどおり動くか。既知の割り切り: 前後向きが鏡像になる場合あり／手首・足首の曲げ無し／
+    在place（歩行の移動は乗らない）。
+- ⬜ **Stage 2 拡張（TODO）**: ルートモーション（hips移動をモデル尺度にスケールして乗せる）・
+      フットロック・他形式（VRM のスプリングボーン保持）など。
 - ⬜ **フットロック / 足滑り補正**: 水平の相対ルートモーションは実装済。接地ロック(IK的)は未対応
 - ⬜ **他DCCリターゲット対応**: Unity Humanoid は対応済。Blender系（Rokoko / Auto-Rig Pro 等）は
       上記アバタープレビューの BoneMap を流用すれば命名プロファイル出力も足しやすい
@@ -74,7 +91,7 @@ Humanoid リターゲットで Mixamo X-bot に適用 → **録画どおり動�
 python run.py --setup   # 初回のみ
 python run.py           # 起動 → http://localhost:8000
 python run.py --rebuild # フロント編集後はこれ → ブラウザ Ctrl+Shift+R
-.venv/Scripts/python -m pytest   # テスト（26本グリーン）
+.venv/Scripts/python -m pytest   # テスト（32本グリーン。焼き込みE2EはBlenderある時のみ実行）
 ```
 
 - ログ: `server/data/logs/dualcam.log`（不具合調査）

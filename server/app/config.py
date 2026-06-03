@@ -57,6 +57,11 @@ def build_fbx_script() -> Path:
     return SERVER_DIR / "scripts" / "build_fbx.py"
 
 
+def build_retarget_fbx_script() -> Path:
+    """Blender が実行する build_retarget_fbx.py（キャラ焼き込み）のパス。"""
+    return SERVER_DIR / "scripts" / "build_retarget_fbx.py"
+
+
 def frontend_dist() -> Path:
     """ビルド済みフロントエンド（存在すれば静的配信する）。"""
     return PROJECT_ROOT / "frontend" / "dist"
