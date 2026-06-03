@@ -243,5 +243,5 @@ blender --background --python server/scripts/build_fbx.py -- --input <json> --ou
 - 床の推定・ルートモーションの安定化は未実装。
 - 左右カメラは同解像度前提（異解像度対応は TODO）。
 - 複数人・手指の細かいトラッキングはスコープ外。
-- MediaPipe のモデル/wasm は初回のみCDNから取得（以降ブラウザキャッシュ）。
-  完全オフライン運用したい場合は `frontend/src/pose.ts` の URL をローカル配信に差し替え。
+- MediaPipe の wasm/モデルはビルド時に `frontend/public/mediapipe/` へ同梱され、
+  起動後はネット不要で動作（CDN 直読みはしない）。同梱物の取得は初回 `--setup` のときだけ。
